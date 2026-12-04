@@ -96,11 +96,14 @@ You can modify how *pntr* functions based on the following defines:
 | `PNTR_ENABLE_TTF` | Enables support for loading [TrueType fonts](https://en.wikipedia.org/wiki/TrueType_fonts) |
 | `PNTR_ENABLE_UTF8` | Enables [UTF-8](https://en.wikipedia.org/wiki/UTF-8) support for font loading and text rendering |
 | `PNTR_ENABLE_VARGS` | Adds support for functions that require variadic arguments, like `pntr_draw_text_ex()` |
+| `PNTR_MAX_ARC_SEGMENTS` | The most segments an arc picks for itself when given a `segments` of zero or less. Defaults to `64` |
 | `PNTR_ERROR_STORAGE` | The storage class that holds the last error reported by `pntr_set_error()`. Defaults to `static`, which every thread shares. Define it as a thread-local storage class, like `static _Thread_local`, to give each thread an error of its own |
 | `PNTR_LOAD_FILE` | Callback to use when asked to load a file in `pntr_load_file()`. By default, will use `stdio.h`. |
 | `PNTR_LOAD_IMAGE_FROM_MEMORY` | Callback to use when loading an image from memory via `pntr_load_image_from_memory()`. By default, will use  [stb_image](https://github.com/nothings/stb/blob/master/stb_image.h) |
 | `PNTR_SAVE_FILE` | Callback to use when saving a file via `pntr_save_file()`. By default, uses `stdio.h` |
 | `PNTR_SAVE_IMAGE_TO_MEMORY` | Callback to use when saving an image to memory via `pntr_save_image_to_memory()`. By default, will use [stb_image_write](https://github.com/nothings/stb/blob/master/stb_image_write.h) |
+| `PNTR_STB_IMAGE` | Use [stb_image](https://github.com/nothings/stb/blob/master/stb_image.h) for loading images, and [stb_image_write](https://github.com/nothings/stb/blob/master/stb_image_write.h) for saving. This is the default |
+| `PNTR_CUTE_PNG` | Use [cute_png](https://github.com/RandyGaul/cute_headers/blob/master/cute_png.h) for loading and saving images, rather than stb_image |
 | `PNTR_NO_ALPHABLEND` | Skips alpha blending when drawing pixels |
 | `PNTR_NO_BMP` | Drops BMP image loading, saving about 6.5kb. Saving BMP is unaffected |
 | `PNTR_NO_STDIO` | Will disable the standard file loading/saving calls for `PNTR_LOAD_FILE` and `PNTR_SAVE_FILE` |

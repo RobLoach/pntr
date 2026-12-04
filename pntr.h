@@ -8,17 +8,21 @@
  * - PNTR_PIXELFORMAT_RGBA: Use the RGBA format
  * - PNTR_PIXELFORMAT_ARGB: Use the ARGB pixel format
  * - PNTR_NO_ALPHABLEND: Skips alpha blending when rendering images
+ * - PNTR_NO_BMP: Drops BMP image loading, saving about 6.5kb. Saving BMP is unaffected.
  * - PNTR_ENABLE_DEFAULT_FONT: Enables the default font
  * - PNTR_ENABLE_JPEG: When available, support JPEG image loading
  * - PNTR_ENABLE_MATH: When enabled, will use C's math.h library, rather than internal implementations
  * - PNTR_ENABLE_TTF: Enables support for loading TrueType fonts
  * - PNTR_ENABLE_UTF8: Enables support for UTF-8 text rendering
  * - PNTR_ENABLE_VARGS: Adds support for functions that require variadic arguments.
+ * - PNTR_MAX_ARC_SEGMENTS: The most segments an arc picks for itself when given a `segments` of zero or less. Defaults to 64.
  * - PNTR_ERROR_STORAGE: The storage class holding the last reported error. Defaults to `static`, which every thread shares. Define it as a thread-local storage class, like `static _Thread_local`, to give each thread its own.
  * - PNTR_LOAD_FILE: Callback used to load a file in pntr_load_file(). By default, will use stdio.h.
- * - PNTR_LOAD_IMAGE_FROM_MEMORY: Callback to load an image from memory in pntr_load_image_from_memory(). By default, will use cute_png.
+ * - PNTR_LOAD_IMAGE_FROM_MEMORY: Callback to load an image from memory in pntr_load_image_from_memory(). By default, will use stb_image.
  * - PNTR_SAVE_FILE: Callback used to save a file in pntr_save_file(). By default, will use stdio.h.
- * - PNTR_SAVE_IMAGE_TO_MEMORY: Callback to save an image to memory in pntr_save_image_to_memory(). By default, will use cute_png.
+ * - PNTR_SAVE_IMAGE_TO_MEMORY: Callback to save an image to memory in pntr_save_image_to_memory(). By default, will use stb_image_write.
+ * - PNTR_STB_IMAGE: Use stb_image for loading images, and stb_image_write for saving. This is the default.
+ * - PNTR_CUTE_PNG: Use cute_png for loading and saving images, rather than stb_image.
  * - PNTR_NO_STDIO: When enabled, will disable the standard file loading/saving calls for PNTR_LOAD_FILE and PNTR_SAVE_FILE.
  * - PNTR_NO_SAVE_IMAGE: Disables the default behaviour of saving images.
  * - PNTR_NO_LOAD_IMAGE: Disables the default behavior of loading images.
@@ -5914,7 +5918,6 @@ PNTR_API void pntr_draw_text_len(pntr_image* dst, pntr_font* font, const char* t
 
         // If the character is a newline, move to the next line.
         if (codepoint == '\n') {
-            // TODO: pntr_draw_text(): Allow for center/right alignment
             if (lineHeight == 0) {
                 lineHeight = pntr_font_line_height(font);
             }
@@ -7124,7 +7127,7 @@ PNTR_API pntr_rectangle pntr_image_alpha_border(pntr_image* image, float thresho
     }
 
     // Check for empty blank image
-    if ((xMin != 9999999) && (xMax != 9999999)) {
+    if (xMin != 9999999) {
         return PNTR_CLITERAL(pntr_rectangle) {
             .x = xMin,
             .y = yMin,
@@ -7299,7 +7302,7 @@ PNTR_API void pntr_image_color_contrast(pntr_image* image, float contrast) {
  * @param posX Where to position the alpha mask on the image.
  * @param posY Where to position the alpha mask on the image.
  *
- * @todo // TODO: Add a pntr_draw_image_alpha_mask function.
+ * @todo Add a pntr_draw_image_alpha_mask() function. See https://github.com/robloach/pntr/issues/210
  */
 PNTR_API void pntr_image_alpha_mask(pntr_image* image, pntr_image* alphaMask, int posX, int posY) {
     if (image == NULL || alphaMask == NULL) {
