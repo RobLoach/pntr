@@ -7460,6 +7460,11 @@ MODULE(pntr, {
         EQUALS(pntr_get_pixel_data_size(3, 2, PNTR_PIXELFORMAT_ARGB8888), 24);
         EQUALS(pntr_get_pixel_data_size(4, 4, PNTR_PIXELFORMAT_GRAYSCALE), 16);
         EQUALS(pntr_get_pixel_data_size(2, 2, PNTR_PIXELFORMAT_RGB565), 8);
+
+        pntr_set_error(PNTR_ERROR_NONE);
+        EQUALS(pntr_get_pixel_data_size(2, 2, (pntr_pixelformat)99), 0);
+        EQUALS(pntr_get_error_code(), PNTR_ERROR_INVALID_ARGS);
+        pntr_set_error(PNTR_ERROR_NONE);
     });
 
     IT("pntr_set_pixel_color(), pntr_get_pixel_color()", {
@@ -7586,6 +7591,19 @@ MODULE(pntr, {
         pntr_unload_image(grayResult);
         pntr_unload_memory(grayData);
         pntr_unload_image(white);
+
+        // An unknown pixel format is rejected rather than giving uninitialized memory.
+        pntr_set_error(PNTR_ERROR_NONE);
+        unsigned int badSize = 7;
+        EQUALS(pntr_image_to_pixelformat(image, &badSize, (pntr_pixelformat)99), NULL);
+        EQUALS(pntr_get_error_code(), PNTR_ERROR_INVALID_ARGS);
+        EQUALS((int)badSize, 7);
+
+        pntr_set_error(PNTR_ERROR_NONE);
+        EQUALS(pntr_image_from_pixelformat(image->data, image->width, image->height, (pntr_pixelformat)99), NULL);
+        EQUALS(pntr_get_error_code(), PNTR_ERROR_INVALID_ARGS);
+        pntr_set_error(PNTR_ERROR_NONE);
+
         pntr_unload_image(image);
     });
 

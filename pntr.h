@@ -6897,16 +6897,14 @@ PNTR_API bool pntr_save_file(const char *fileName, const void *data, unsigned in
  * Retrieve the size of the image data in memory in bytes, depending on the given pixel format.
  *
  * @details A width or height of zero or less gives 0, quietly. A pixel format that pntr
- * does not know is reported as `PNTR_ERROR_NOT_SUPPORTED`, but a size is still returned,
- * assuming four bytes per pixel, so the result alone does not say whether the format was
- * understood. Use pntr_get_error_code() when that matters.
+ * does not know gives 0 and is reported as `PNTR_ERROR_INVALID_ARGS`.
  *
  * @param width The width of the image data.
  * @param height The height of the image data.
  * @param pixelFormat The pixel format of the image data.
  *
  * @return The size of the image data, in bytes, or 0 when the width or height are zero or
- * less, or the size would not fit in an int.
+ * less, the pixel format is unknown, or the size would not fit in an int.
  *
  * @see pntr_image_to_pixelformat()
  * @see pntr_get_error_code()
@@ -6930,9 +6928,8 @@ PNTR_API int pntr_get_pixel_data_size(int width, int height, pntr_pixelformat pi
             bitsPerPixel = (int)sizeof(uint16_t) * bitsPerByte;
             break;
         default:
-            bitsPerPixel = (int)sizeof(pntr_color) * bitsPerByte;
-            pntr_set_error(PNTR_ERROR_NOT_SUPPORTED);
-            break;
+            pntr_set_error(PNTR_ERROR_INVALID_ARGS);
+            return 0;
     }
 
     // Every bitsPerPixel above is a whole number of bytes, so this stays exact.
@@ -6952,10 +6949,15 @@ PNTR_API int pntr_get_pixel_data_size(int width, int height, pntr_pixelformat pi
  * @param dataSize Where to put the resulting size of the image data. Use NULL if you have no need for the resulting data size.
  * @param pixelFormat The desired pixel format of the resulting image.
  *
- * @return A pointer to the resulting image data in memory.
+ * @return A pointer to the resulting image data in memory, or NULL on failure, such as an unknown pixel format.
  */
 PNTR_API void* pntr_image_to_pixelformat(pntr_image* image, unsigned int* dataSize, pntr_pixelformat pixelFormat) {
     if (image == NULL) {
+        return pntr_set_error(PNTR_ERROR_INVALID_ARGS);
+    }
+
+    int pixelSize = pntr_get_pixel_data_size(1, 1, pixelFormat);
+    if (pixelSize <= 0) {
         return pntr_set_error(PNTR_ERROR_INVALID_ARGS);
     }
 
@@ -6968,8 +6970,6 @@ PNTR_API void* pntr_image_to_pixelformat(pntr_image* image, unsigned int* dataSi
     if (data == NULL) {
         return pntr_set_error(PNTR_ERROR_NO_MEMORY);
     }
-
-    int pixelSize = pntr_get_pixel_data_size(1, 1, pixelFormat);
 
     int i = 0;
     for (int y = 0; y < image->height; y++) {
