@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Updated the vendored dependencies**: stb_image 2.34, stb_image_write 1.19, stb_truetype 1.28, cute_png 1.06 and the latest utf8.h. stb_image_write now fixes the JPEG encoder's signed shift itself, so pntr's local patch for it is gone; cute_png carries a new one, since 1.06 repeats a typedef that C99 rejects.
 - **`pntr_draw_arc_thick()` and `pntr_draw_arc_fill()` reach `endAngle`.** `segments` is now the number of lines, through `segments + 1` points, so a thick `0` to `360` arc closes. `pntr_draw_arc()` stays half-open.
 - **A `segments` of zero or less picks a count** in all three arc functions, capped at `PNTR_MAX_ARC_SEGMENTS`, rather than drawing nothing.
 

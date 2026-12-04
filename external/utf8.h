@@ -60,6 +60,13 @@
 
 #if defined(_MSC_VER) && (_MSC_VER < 1920)
 typedef __int32 utf8_int32_t;
+#if (_MSC_VER < 1600)
+#ifdef _WIN64
+#define SIZE_MAX 0xffffffffffffffffULL
+#else
+#define SIZE_MAX 0xffffffffUL
+#endif
+#endif
 #else
 #include <stdint.h>
 typedef int32_t utf8_int32_t;
@@ -88,7 +95,12 @@ extern "C" {
 #if defined(_MSC_VER)
 #define utf8_nonnull
 #define utf8_pure
+#if (_MSC_VER < 1600)
+/*avoiding compiler fatal error C1600: unsupported data type */
+#define utf8_restrict
+#else
 #define utf8_restrict __restrict
+#endif
 #define utf8_weak __inline
 #elif defined(__clang__) || defined(__GNUC__)
 #define utf8_nonnull UTF8_ATTRIBUTE(nonnull)
@@ -211,7 +223,7 @@ utf8pbrk(const utf8_int8_t *str, const utf8_int8_t *accept);
 
 /* Find the last match of the utf8 codepoint chr in the utf8 string src. */
 utf8_constexpr14 utf8_nonnull utf8_pure utf8_int8_t *
-utf8rchr(const utf8_int8_t *src, int chr);
+utf8rchr(const utf8_int8_t *src, utf8_int32_t chr);
 
 /* Number of bytes in the utf8 string str,
  * including the null terminating byte. */
@@ -240,6 +252,11 @@ utf8str(const utf8_int8_t *haystack, const utf8_int8_t *needle);
 utf8_constexpr14 utf8_nonnull utf8_pure utf8_int8_t *
 utf8casestr(const utf8_int8_t *haystack, const utf8_int8_t *needle);
 
+/* The position of needle in haystack, case insensitive. */
+utf8_constexpr14 utf8_nonnull utf8_pure utf8_int8_t *
+utf8ncasestr(const utf8_int8_t *haystack, size_t haystack_len,
+             const utf8_int8_t *needle, size_t needle_len);
+
 /* Return 0 on success, or the position of the invalid
  * utf8 codepoint on failure. */
 utf8_constexpr14 utf8_nonnull utf8_pure utf8_int8_t *
@@ -260,12 +277,24 @@ utf8_constexpr14 utf8_nonnull utf8_int8_t *
 utf8codepoint(const utf8_int8_t *utf8_restrict str,
               utf8_int32_t *utf8_restrict out_codepoint);
 
+/* Decode one valid utf8 codepoint from at most n bytes. Returns the address
+ * after the codepoint, or null if n is zero or the input is incomplete or
+ * invalid. Leaves out_codepoint unchanged on failure. */
+utf8_constexpr14 utf8_nonnull utf8_int8_t *
+utf8ncodepoint(const utf8_int8_t *str, utf8_int32_t *out_codepoint, size_t n);
+
 /* Calculates the size of the next utf8 codepoint in str. */
-utf8_constexpr14 utf8_nonnull size_t
+utf8_constexpr14 utf8_nonnull utf8_pure size_t
 utf8codepointcalcsize(const utf8_int8_t *str);
 
 /* Returns the size of the given codepoint in bytes. */
-utf8_constexpr14 size_t utf8codepointsize(utf8_int32_t chr);
+utf8_constexpr14 utf8_pure size_t utf8codepointsize(utf8_int32_t chr);
+
+/* Returns the number of terminal columns the given codepoint occupies when
+ * printed with a fixed-width font: 0 for zero-width codepoints (the null
+ * codepoint and combining marks), 2 for wide (double-width) codepoints, 1 for
+ * ordinary codepoints, and -1 for non-printable control codepoints. */
+utf8_constexpr14 utf8_pure int utf8codepointvisualwidth(utf8_int32_t chr);
 
 /* Write a codepoint to the given string, and return the address to the next
  * place after the written codepoint. Pass how many bytes left in the buffer to
@@ -275,22 +304,30 @@ utf8_nonnull utf8_weak utf8_int8_t *
 utf8catcodepoint(utf8_int8_t *str, utf8_int32_t chr, size_t n);
 
 /* Returns 1 if the given character is lowercase, or 0 if it is not. */
-utf8_constexpr14 int utf8islower(utf8_int32_t chr);
+utf8_constexpr14 utf8_pure int utf8islower(utf8_int32_t chr);
 
 /* Returns 1 if the given character is uppercase, or 0 if it is not. */
-utf8_constexpr14 int utf8isupper(utf8_int32_t chr);
+utf8_constexpr14 utf8_pure int utf8isupper(utf8_int32_t chr);
 
-/* Transform the given string into all lowercase codepoints. */
+/* Transform the given string into all lowercase codepoints in place. This
+ * function does not allocate memory. Case mappings that shrink the encoded
+ * codepoint are applied and the remainder of the string (including the null
+ * terminator) is shifted down; mappings that would grow it are left
+ * unchanged, because an in-place operation cannot make the string longer. */
 utf8_nonnull utf8_weak void utf8lwr(utf8_int8_t *utf8_restrict str);
 
-/* Transform the given string into all uppercase codepoints. */
+/* Transform the given string into all uppercase codepoints in place. This
+ * function does not allocate memory. Case mappings that shrink the encoded
+ * codepoint are applied and the remainder of the string (including the null
+ * terminator) is shifted down; mappings that would grow it are left
+ * unchanged, because an in-place operation cannot make the string longer. */
 utf8_nonnull utf8_weak void utf8upr(utf8_int8_t *utf8_restrict str);
 
 /* Make a codepoint lower case if possible. */
-utf8_constexpr14 utf8_int32_t utf8lwrcodepoint(utf8_int32_t cp);
+utf8_constexpr14 utf8_pure utf8_int32_t utf8lwrcodepoint(utf8_int32_t cp);
 
 /* Make a codepoint upper case if possible. */
-utf8_constexpr14 utf8_int32_t utf8uprcodepoint(utf8_int32_t cp);
+utf8_constexpr14 utf8_pure utf8_int32_t utf8uprcodepoint(utf8_int32_t cp);
 
 /* Sets out_codepoint to the current utf8 codepoint in str, and returns the
  * address of the previous utf8 codepoint before the current one in str. */
@@ -306,14 +343,23 @@ utf8_weak utf8_int8_t *utf8dup_ex(const utf8_int8_t *src,
                                                                  size_t),
                                   utf8_int8_t *user_data);
 
-/* Similar to utf8dup, except that at most n bytes of src are copied. If src is
- * longer than n, only n bytes are copied and a null byte is added.
+/* Similar to utf8dup_ex, except that at most n bytes of src are copied. If src
+ * is longer than n, only n bytes are copied and a null byte is added.
  *
  * Returns a new string if successful, 0 otherwise. */
 utf8_weak utf8_int8_t *utf8ndup_ex(const utf8_int8_t *src, size_t n,
                                    utf8_int8_t *(*alloc_func_ptr)(utf8_int8_t *,
                                                                   size_t),
                                    utf8_int8_t *user_data);
+
+/* The utf8sep() function locates, in the utf8 string referenced by *stringp,
+ * the first occurrence of any character in the utf8 string delim (or the
+ * terminating `\0' character) and replaces it with a `\0'. The location of the
+ * next character after the delimiter character (or NULL, if the end of the
+ * string was reached) is stored in *stringp. The original value of *stringp is
+ * returned.
+ * If *stringp is initially NULL, utf8sep() returns NULL.*/
+utf8_weak utf8_int8_t *utf8sep(utf8_int8_t ** stringp, const utf8_int8_t *delim);
 
 #undef utf8_weak
 #undef utf8_pure
@@ -325,6 +371,37 @@ utf8_constexpr14_impl int utf8casecmp(const utf8_int8_t *src1,
                src2_upr_cp = 0, src1_orig_cp = 0, src2_orig_cp = 0;
 
   for (;;) {
+    /* Fast path: both bytes are ASCII, so each is a whole codepoint whose
+     * case mapping only touches A-Z and a-z. */
+    if ((0 == (0x80 & *src1)) && (0 == (0x80 & *src2))) {
+      src1_orig_cp = *src1;
+      src2_orig_cp = *src2;
+      src1++;
+      src2++;
+
+      if ((0 == src1_orig_cp) && (0 == src2_orig_cp)) {
+        return 0;
+      }
+
+      src1_lwr_cp = ('A' <= src1_orig_cp && 'Z' >= src1_orig_cp)
+                        ? src1_orig_cp + 32
+                        : src1_orig_cp;
+      src2_lwr_cp = ('A' <= src2_orig_cp && 'Z' >= src2_orig_cp)
+                        ? src2_orig_cp + 32
+                        : src2_orig_cp;
+      src1_upr_cp = ('a' <= src1_orig_cp && 'z' >= src1_orig_cp)
+                        ? src1_orig_cp - 32
+                        : src1_orig_cp;
+      src2_upr_cp = ('a' <= src2_orig_cp && 'z' >= src2_orig_cp)
+                        ? src2_orig_cp - 32
+                        : src2_orig_cp;
+
+      if ((src1_lwr_cp == src2_lwr_cp) || (src1_upr_cp == src2_upr_cp)) {
+        continue;
+      }
+      return src1_lwr_cp - src2_lwr_cp;
+    }
+
     src1 = utf8codepoint(src1, &src1_orig_cp);
     src2 = utf8codepoint(src2, &src2_orig_cp);
 
@@ -412,9 +489,9 @@ utf8_constexpr14_impl utf8_int8_t *utf8chr(const utf8_int8_t *src,
 utf8_constexpr14_impl int utf8cmp(const utf8_int8_t *src1,
                                   const utf8_int8_t *src2) {
   while (('\0' != *src1) || ('\0' != *src2)) {
-    if (*src1 < *src2) {
+    if ((unsigned char)*src1 < (unsigned char)*src2) {
       return -1;
-    } else if (*src1 > *src2) {
+    } else if ((unsigned char)*src1 > (unsigned char)*src2) {
       return 1;
     }
 
@@ -548,18 +625,36 @@ utf8_constexpr14_impl size_t utf8nlen(const utf8_int8_t *str, size_t n) {
   size_t length = 0;
 
   while ((size_t)(str - t) < n && '\0' != *str) {
+    size_t cp_len = 1;
+
+    /* Fast path: an ASCII byte is a whole codepoint. */
+    if (0 == (0x80 & *str)) {
+      str++;
+      length++;
+      continue;
+    }
+
     if (0xf0 == (0xf8 & *str)) {
       /* 4-byte utf8 code point (began with 0b11110xxx) */
-      str += 4;
+      cp_len = 4;
     } else if (0xe0 == (0xf0 & *str)) {
       /* 3-byte utf8 code point (began with 0b1110xxxx) */
-      str += 3;
+      cp_len = 3;
     } else if (0xc0 == (0xe0 & *str)) {
       /* 2-byte utf8 code point (began with 0b110xxxxx) */
-      str += 2;
+      cp_len = 2;
     } else { /* if (0x00 == (0x80 & *s)) { */
       /* 1-byte ascii (began with 0b0xxxxxxx) */
+      cp_len = 1;
+    }
+
+    /* Do not advance past the NUL or the n-byte limit. */
+    do {
       str += 1;
+    } while (--cp_len && (size_t)(str - t) < n && '\0' != *str);
+
+    if (cp_len && (size_t)(str - t) == n) {
+      break;
     }
 
     /* no matter the bytes we marched s forward by, it was
@@ -567,9 +662,6 @@ utf8_constexpr14_impl size_t utf8nlen(const utf8_int8_t *str, size_t n) {
     length++;
   }
 
-  if ((size_t)(str - t) > n) {
-    length--;
-  }
   return length;
 }
 
@@ -658,7 +750,7 @@ utf8_int8_t *utf8ncat(utf8_int8_t *utf8_restrict dst,
 
   /* overwriting the null terminating byte in dst, append src byte-by-byte
    * stopping if we run out of space */
-  while (('\0' != *src) && (0 != n--)) {
+  while ((0 != n--) && ('\0' != *src)) {
     *d++ = *src++;
   }
 
@@ -671,9 +763,9 @@ utf8_int8_t *utf8ncat(utf8_int8_t *utf8_restrict dst,
 utf8_constexpr14_impl int utf8ncmp(const utf8_int8_t *src1,
                                    const utf8_int8_t *src2, size_t n) {
   while ((0 != n--) && (('\0' != *src1) || ('\0' != *src2))) {
-    if (*src1 < *src2) {
+    if ((unsigned char)*src1 < (unsigned char)*src2) {
       return -1;
-    } else if (*src1 > *src2) {
+    } else if ((unsigned char)*src1 > (unsigned char)*src2) {
       return 1;
     }
 
@@ -703,7 +795,8 @@ utf8_int8_t *utf8ncpy(utf8_int8_t *utf8_restrict dst,
     }
   }
 
-  for (check_index = index - 1;
+  /* An empty src leaves index at 0, and index - 1 would wrap around. */
+  for (check_index = index > 0 ? index - 1 : 0;
        check_index > 0 && 0x80 == (0xc0 & d[check_index]); check_index--) {
     /* just moving the index */
   }
@@ -733,7 +826,7 @@ utf8_int8_t *utf8ndup_ex(const utf8_int8_t *src, size_t n,
   size_t bytes = 0;
 
   /* Find the end of the string or stop when n is reached */
-  while ('\0' != src[bytes] && bytes < n) {
+  while (bytes < n && '\0' != src[bytes]) {
     bytes++;
   }
 
@@ -759,7 +852,7 @@ utf8_int8_t *utf8ndup_ex(const utf8_int8_t *src, size_t n,
   bytes = 0;
 
   /* copy src byte-by-byte into our new utf8 string */
-  while ('\0' != src[bytes] && bytes < n) {
+  while (bytes < n && '\0' != src[bytes]) {
     c[bytes] = src[bytes];
     bytes++;
   }
@@ -769,7 +862,7 @@ utf8_int8_t *utf8ndup_ex(const utf8_int8_t *src, size_t n,
   return c;
 }
 
-utf8_constexpr14_impl utf8_int8_t *utf8rchr(const utf8_int8_t *src, int chr) {
+utf8_constexpr14_impl utf8_int8_t *utf8rchr(const utf8_int8_t *src, utf8_int32_t chr) {
 
   utf8_int8_t *match = utf8_null;
   utf8_int8_t c[5] = {'\0', '\0', '\0', '\0', '\0'};
@@ -781,22 +874,22 @@ utf8_constexpr14_impl utf8_int8_t *utf8rchr(const utf8_int8_t *src, int chr) {
       src++;
     }
     return (utf8_int8_t *)src;
-  } else if (0 == ((int)0xffffff80 & chr)) {
+  } else if (0 == ((utf8_int32_t)0xffffff80 & chr)) {
     /* 1-byte/7-bit ascii
      * (0b0xxxxxxx) */
     c[0] = (utf8_int8_t)chr;
-  } else if (0 == ((int)0xfffff800 & chr)) {
+  } else if (0 == ((utf8_int32_t)0xfffff800 & chr)) {
     /* 2-byte/11-bit utf8 code point
      * (0b110xxxxx 0b10xxxxxx) */
     c[0] = (utf8_int8_t)(0xc0 | (utf8_int8_t)(chr >> 6));
     c[1] = (utf8_int8_t)(0x80 | (utf8_int8_t)(chr & 0x3f));
-  } else if (0 == ((int)0xffff0000 & chr)) {
+  } else if (0 == ((utf8_int32_t)0xffff0000 & chr)) {
     /* 3-byte/16-bit utf8 code point
      * (0b1110xxxx 0b10xxxxxx 0b10xxxxxx) */
     c[0] = (utf8_int8_t)(0xe0 | (utf8_int8_t)(chr >> 12));
     c[1] = (utf8_int8_t)(0x80 | (utf8_int8_t)((chr >> 6) & 0x3f));
     c[2] = (utf8_int8_t)(0x80 | (utf8_int8_t)(chr & 0x3f));
-  } else { /* if (0 == ((int)0xffe00000 & chr)) { */
+  } else { /* if (0 == ((utf8_int32_t)0xffe00000 & chr)) { */
     /* 4-byte/21-bit utf8 code point
      * (0b11110xxx 0b10xxxxxx 0b10xxxxxx 0b10xxxxxx) */
     c[0] = (utf8_int8_t)(0xf0 | (utf8_int8_t)(chr >> 18));
@@ -973,6 +1066,16 @@ utf8_constexpr14_impl utf8_int8_t *utf8str(const utf8_int8_t *haystack,
     const utf8_int8_t *maybeMatch = haystack;
     const utf8_int8_t *n = needle;
 
+    /* Skip ASCII bytes that cannot begin a match; each is its own codepoint. */
+    while ((0 == (0x80 & *haystack)) && ('\0' != *haystack) &&
+           (*haystack != *needle)) {
+      haystack++;
+    }
+    if ('\0' == *haystack) {
+      break;
+    }
+    maybeMatch = haystack;
+
     while (*haystack == *n && (*haystack != '\0' && *n != '\0')) {
       n++;
       haystack++;
@@ -996,6 +1099,11 @@ utf8_constexpr14_impl utf8_int8_t *utf8str(const utf8_int8_t *haystack,
 
 utf8_constexpr14_impl utf8_int8_t *utf8casestr(const utf8_int8_t *haystack,
                                                const utf8_int8_t *needle) {
+  /* the needle's first byte lowered if it is ascii, otherwise 0 */
+  const utf8_int32_t first = (0 != (0x80 & *needle))            ? 0
+                             : ('A' <= *needle && 'Z' >= *needle) ? *needle + 32
+                                                                  : *needle;
+
   /* if needle has no utf8 codepoints before the null terminating
    * byte then return haystack */
   if ('\0' == *needle) {
@@ -1004,19 +1112,39 @@ utf8_constexpr14_impl utf8_int8_t *utf8casestr(const utf8_int8_t *haystack,
 
   for (;;) {
     const utf8_int8_t *maybeMatch = haystack;
+    const utf8_int8_t *nextH = haystack;
     const utf8_int8_t *n = needle;
-    utf8_int32_t h_cp = 0, n_cp = 0;
+    utf8_int32_t h_cp = 0, n_cp = 0, h_upr_cp = 0, n_upr_cp = 0;
+
+    /* skip ascii bytes that cannot start a match, each is a whole codepoint */
+    if (0 != first) {
+      for (;;) {
+        const utf8_int32_t c = *haystack;
+        const int is_ascii = (0 == (0x80 & c)) && (0 != c);
+        const utf8_int32_t lowered = ('A' <= c && 'Z' >= c) ? c + 32 : c;
+
+        if (!is_ascii || first == lowered) {
+          break;
+        }
+        haystack++;
+      }
+      maybeMatch = haystack;
+    }
 
     /* Get the next code point and track it */
-    const utf8_int8_t *nextH = haystack = utf8codepoint(haystack, &h_cp);
+    haystack = utf8codepoint(haystack, &h_cp);
+    nextH = haystack;
     n = utf8codepoint(n, &n_cp);
 
     while ((0 != h_cp) && (0 != n_cp)) {
+      h_upr_cp = utf8uprcodepoint(h_cp);
+      n_upr_cp = utf8uprcodepoint(n_cp);
       h_cp = utf8lwrcodepoint(h_cp);
       n_cp = utf8lwrcodepoint(n_cp);
 
-      /* if we find a mismatch, bail out! */
-      if (h_cp != n_cp) {
+      /* if we find a mismatch, bail out! Like utf8casecmp, either the lowered
+       * or the uppered codepoints matching is enough. */
+      if ((h_cp != n_cp) && (h_upr_cp != n_upr_cp)) {
         break;
       }
 
@@ -1040,6 +1168,144 @@ utf8_constexpr14_impl utf8_int8_t *utf8casestr(const utf8_int8_t *haystack,
   }
 }
 
+utf8_constexpr14_impl utf8_int8_t *
+utf8ncodepoint(const utf8_int8_t *str, utf8_int32_t *out_codepoint,
+               size_t n) {
+  unsigned char lead = 0, continuation = 0;
+  size_t width = 0, index = 0;
+  utf8_int32_t codepoint = 0;
+
+  if (0 == n) {
+    return utf8_null;
+  }
+
+  lead = (unsigned char)str[0];
+  if (lead <= 0x7f) {
+    width = 1;
+    codepoint = (utf8_int32_t)lead;
+  } else if ((0xc2 <= lead) && (0xdf >= lead)) {
+    width = 2;
+    codepoint = (utf8_int32_t)(lead & 0x1f);
+  } else if ((0xe0 <= lead) && (0xef >= lead)) {
+    width = 3;
+    codepoint = (utf8_int32_t)(lead & 0x0f);
+  } else if ((0xf0 <= lead) && (0xf4 >= lead)) {
+    width = 4;
+    codepoint = (utf8_int32_t)(lead & 0x07);
+  } else {
+    return utf8_null;
+  }
+
+  if (n < width) {
+    return utf8_null;
+  }
+
+  for (index = 1; index < width; index++) {
+    continuation = (unsigned char)str[index];
+    if (0x80 != (continuation & 0xc0)) {
+      return utf8_null;
+    }
+
+    if ((1 == index) &&
+        (((0xe0 == lead) && (0xa0 > continuation)) ||
+         ((0xed == lead) && (0x9f < continuation)) ||
+         ((0xf0 == lead) && (0x90 > continuation)) ||
+         ((0xf4 == lead) && (0x8f < continuation)))) {
+      return utf8_null;
+    }
+
+    codepoint = (codepoint << 6) | (utf8_int32_t)(continuation & 0x3f);
+  }
+
+  *out_codepoint = codepoint;
+  return (utf8_int8_t *)(str + width);
+}
+
+utf8_constexpr14_impl utf8_int8_t *
+utf8ncasestr(const utf8_int8_t *haystack, size_t haystack_len,
+             const utf8_int8_t *needle, size_t needle_len) {
+  size_t needle_offset = 0, haystack_offset = 0, haystack_start = 0;
+  size_t codepoint_size = 0, match_haystack_offset = 0;
+  size_t haystack_codepoint_size = 0, needle_codepoint_size = 0;
+  utf8_int32_t needle_codepoint = 0, haystack_codepoint = 0;
+  const utf8_int8_t *next_codepoint = utf8_null;
+  int matches = 0;
+
+  if (0 == needle_len) {
+    return (utf8_int8_t *)haystack;
+  }
+
+  /* Reject needles that end within, or contain invalid, codepoints. */
+  while (needle_offset < needle_len) {
+    next_codepoint =
+        utf8ncodepoint(needle + needle_offset, &needle_codepoint,
+                       needle_len - needle_offset);
+    if (utf8_null == next_codepoint) {
+      return utf8_null;
+    }
+    needle_offset = (size_t)(next_codepoint - needle);
+  }
+
+  haystack_offset = 0;
+  while (haystack_offset < haystack_len) {
+    haystack_start = haystack_offset;
+    next_codepoint =
+        utf8ncodepoint(haystack + haystack_offset, &haystack_codepoint,
+                       haystack_len - haystack_offset);
+    if (utf8_null == next_codepoint) {
+      /* Invalid bytes cannot start a match; continue looking after the byte. */
+      haystack_offset++;
+      continue;
+    }
+
+    codepoint_size = (size_t)(next_codepoint - (haystack + haystack_offset));
+    haystack_offset += codepoint_size;
+    match_haystack_offset = haystack_start;
+    needle_offset = 0;
+    matches = 1;
+
+    while (needle_offset < needle_len) {
+      next_codepoint =
+          utf8ncodepoint(haystack + match_haystack_offset,
+                         &haystack_codepoint,
+                         haystack_len - match_haystack_offset);
+      if (utf8_null == next_codepoint) {
+        matches = 0;
+        break;
+      }
+      haystack_codepoint_size =
+          (size_t)(next_codepoint - (haystack + match_haystack_offset));
+
+      next_codepoint =
+          utf8ncodepoint(needle + needle_offset, &needle_codepoint,
+                         needle_len - needle_offset);
+      if (utf8_null == next_codepoint) {
+        matches = 0;
+        break;
+      }
+      needle_codepoint_size =
+          (size_t)(next_codepoint - (needle + needle_offset));
+
+      if ((utf8lwrcodepoint(haystack_codepoint) !=
+           utf8lwrcodepoint(needle_codepoint)) &&
+          (utf8uprcodepoint(haystack_codepoint) !=
+           utf8uprcodepoint(needle_codepoint))) {
+        matches = 0;
+        break;
+      }
+
+      match_haystack_offset += haystack_codepoint_size;
+      needle_offset += needle_codepoint_size;
+    }
+
+    if (matches) {
+      return (utf8_int8_t *)(haystack + haystack_start);
+    }
+  }
+
+  return utf8_null;
+}
+
 utf8_constexpr14_impl utf8_int8_t *utf8valid(const utf8_int8_t *str) {
   return utf8nvalid(str, SIZE_MAX);
 }
@@ -1052,7 +1318,10 @@ utf8_constexpr14_impl utf8_int8_t *utf8nvalid(const utf8_int8_t *str,
   while ((void)(consumed = (size_t)(str - t)), consumed < n && '\0' != *str) {
     const size_t remaining = n - consumed;
 
-    if (0xf0 == (0xf8 & *str)) {
+    if (0x00 == (0x80 & *str)) {
+      /* 1-byte ascii (began with 0b0xxxxxxx) */
+      str += 1;
+    } else if (0xf0 == (0xf8 & *str)) {
       /* ensure that there's 4 bytes or more remaining */
       if (remaining < 4) {
         return (utf8_int8_t *)str;
@@ -1074,6 +1343,12 @@ utf8_constexpr14_impl utf8_int8_t *utf8nvalid(const utf8_int8_t *str,
        * codepoint were not 0, as then we could have used
        * one of the smaller encodings */
       if ((0 == (0x07 & str[0])) && (0 == (0x30 & str[1]))) {
+        return (utf8_int8_t *)str;
+      }
+
+      /* ensure that the codepoint is not above U+10FFFF */
+      if (((0x07 & str[0]) > 4) ||
+          ((4 == (0x07 & str[0])) && (0 != (0x30 & str[1])))) {
         return (utf8_int8_t *)str;
       }
 
@@ -1100,6 +1375,11 @@ utf8_constexpr14_impl utf8_int8_t *utf8nvalid(const utf8_int8_t *str,
        * codepoint were not 0, as then we could have used
        * one of the smaller encodings */
       if ((0 == (0x0f & str[0])) && (0 == (0x20 & str[1]))) {
+        return (utf8_int8_t *)str;
+      }
+
+      /* ensure that the codepoint is not a surrogate (U+D800..U+DFFF) */
+      if ((0x0d == (0x0f & str[0])) && (0 != (0x20 & str[1]))) {
         return (utf8_int8_t *)str;
       }
 
@@ -1131,9 +1411,6 @@ utf8_constexpr14_impl utf8_int8_t *utf8nvalid(const utf8_int8_t *str,
 
       /* 2-byte utf8 code point (began with 0b110xxxxx) */
       str += 2;
-    } else if (0x00 == (0x80 & *str)) {
-      /* 1-byte ascii (began with 0b0xxxxxxx) */
-      str += 1;
     } else {
       /* we have an invalid 0b1xxxxxxx utf8 code point entry */
       return (utf8_int8_t *)str;
@@ -1154,18 +1431,28 @@ int utf8makevalid(utf8_int8_t *str, const utf8_int32_t replacement) {
   }
 
   while ('\0' != *read) {
-    if (0xf0 == (0xf8 & *read)) {
+    if ((0xf0 == (0xf8 & *read)) && (0x04 >= (0x07 & *read))) {
       /* ensure each of the 3 following bytes in this 4-byte
-       * utf8 codepoint began with 0b10xxxxxx */
+       * utf8 codepoint began with 0b10xxxxxx, and that for a
+       * leading byte of 0xf4 the second byte does not exceed 0x8f */
       if ((0x80 != (0xc0 & read[1])) || (0x80 != (0xc0 & read[2])) ||
-          (0x80 != (0xc0 & read[3]))) {
+          (0x80 != (0xc0 & read[3])) ||
+          ((4 == (0x07 & read[0])) && (0 != (0x30 & read[1])))) {
         *write++ = r;
         read++;
         continue;
       }
 
-      /* 4-byte utf8 code point (began with 0b11110xxx) */
-      read = utf8codepoint(read, &codepoint);
+      /* 4-byte utf8 code point (began with 0b11110000..0b11110100) */
+      (void)utf8codepoint(read, &codepoint);
+      if ((0 == codepoint) || (codepoint > 0x10ffff) ||
+          ((codepoint >= 0xd800) && (codepoint <= 0xdfff))) {
+        /* Invalid scalar values cannot be repaired by re-encoding them. */
+        *write++ = r;
+        read++;
+        continue;
+      }
+      read += 4;
       write = utf8catcodepoint(write, codepoint, 4);
     } else if (0xe0 == (0xf0 & *read)) {
       /* ensure each of the 2 following bytes in this 3-byte
@@ -1177,7 +1464,14 @@ int utf8makevalid(utf8_int8_t *str, const utf8_int32_t replacement) {
       }
 
       /* 3-byte utf8 code point (began with 0b1110xxxx) */
-      read = utf8codepoint(read, &codepoint);
+      (void)utf8codepoint(read, &codepoint);
+      if ((codepoint >= 0xd800) && (codepoint <= 0xdfff)) {
+        /* UTF-16 surrogate code points are not valid Unicode scalars. */
+        *write++ = r;
+        read++;
+        continue;
+      }
+      read += 3;
       write = utf8catcodepoint(write, codepoint, 3);
     } else if (0xc0 == (0xe0 & *read)) {
       /* ensure the 1 following byte in this 2-byte
@@ -1211,27 +1505,30 @@ int utf8makevalid(utf8_int8_t *str, const utf8_int32_t replacement) {
 utf8_constexpr14_impl utf8_int8_t *
 utf8codepoint(const utf8_int8_t *utf8_restrict str,
               utf8_int32_t *utf8_restrict out_codepoint) {
+  size_t n = 1, i = 1;
+  utf8_int32_t cp = (utf8_int32_t)str[0];
+
   if (0xf0 == (0xf8 & str[0])) {
     /* 4 byte utf8 codepoint */
-    *out_codepoint = ((0x07 & str[0]) << 18) | ((0x3f & str[1]) << 12) |
-                     ((0x3f & str[2]) << 6) | (0x3f & str[3]);
-    str += 4;
+    n = 4;
+    cp = 0x07 & str[0];
   } else if (0xe0 == (0xf0 & str[0])) {
     /* 3 byte utf8 codepoint */
-    *out_codepoint =
-        ((0x0f & str[0]) << 12) | ((0x3f & str[1]) << 6) | (0x3f & str[2]);
-    str += 3;
+    n = 3;
+    cp = 0x0f & str[0];
   } else if (0xc0 == (0xe0 & str[0])) {
     /* 2 byte utf8 codepoint */
-    *out_codepoint = ((0x1f & str[0]) << 6) | (0x3f & str[1]);
-    str += 2;
-  } else {
-    /* 1 byte utf8 codepoint otherwise */
-    *out_codepoint = str[0];
-    str += 1;
+    n = 2;
+    cp = 0x1f & str[0];
   }
 
-  return (utf8_int8_t *)str;
+  /* Stop at the NUL if the sequence is truncated. */
+  for (i = 1; i < n && '\0' != str[i]; i++) {
+    cp = (cp << 6) | (0x3f & str[i]);
+  }
+
+  *out_codepoint = cp;
+  return (utf8_int8_t *)(str + i);
 }
 
 utf8_constexpr14_impl size_t utf8codepointcalcsize(const utf8_int8_t *str) {
@@ -1260,6 +1557,140 @@ utf8_constexpr14_impl size_t utf8codepointsize(utf8_int32_t chr) {
   } else { /* if (0 == ((int)0xffe00000 & chr)) { */
     return 4;
   }
+}
+
+utf8_constexpr14_impl int utf8codepointvisualwidth(utf8_int32_t chr) {
+  /* The null codepoint takes up no visual space. */
+  if (0 == chr) {
+    return 0;
+  }
+
+  /* C0 and C1 control codepoints have no printable representation. */
+  if ((chr < 0x20) || ((0x7f <= chr) && (chr < 0xa0))) {
+    return -1;
+  }
+
+  /* Zero-width combining marks and format codepoints. The ranges follow the
+   * widely used wcwidth() tables and cover Unicode general categories Mn, Me
+   * and Cf that do not advance the cursor. */
+  if (((0x0300 <= chr) && (0x036f >= chr)) ||
+      ((0x0483 <= chr) && (0x0486 >= chr)) ||
+      ((0x0488 <= chr) && (0x0489 >= chr)) ||
+      ((0x0591 <= chr) && (0x05bd >= chr)) || (0x05bf == chr) ||
+      ((0x05c1 <= chr) && (0x05c2 >= chr)) ||
+      ((0x05c4 <= chr) && (0x05c5 >= chr)) || (0x05c7 == chr) ||
+      ((0x0600 <= chr) && (0x0603 >= chr)) ||
+      ((0x0610 <= chr) && (0x0615 >= chr)) ||
+      ((0x064b <= chr) && (0x065e >= chr)) || (0x0670 == chr) ||
+      ((0x06d6 <= chr) && (0x06e4 >= chr)) ||
+      ((0x06e7 <= chr) && (0x06e8 >= chr)) ||
+      ((0x06ea <= chr) && (0x06ed >= chr)) || (0x070f == chr) ||
+      (0x0711 == chr) || ((0x0730 <= chr) && (0x074a >= chr)) ||
+      ((0x07a6 <= chr) && (0x07b0 >= chr)) ||
+      ((0x07eb <= chr) && (0x07f3 >= chr)) ||
+      ((0x0901 <= chr) && (0x0902 >= chr)) || (0x093c == chr) ||
+      ((0x0941 <= chr) && (0x0948 >= chr)) || (0x094d == chr) ||
+      ((0x0951 <= chr) && (0x0954 >= chr)) ||
+      ((0x0962 <= chr) && (0x0963 >= chr)) || (0x0981 == chr) ||
+      (0x09bc == chr) || ((0x09c1 <= chr) && (0x09c4 >= chr)) ||
+      (0x09cd == chr) || ((0x09e2 <= chr) && (0x09e3 >= chr)) ||
+      ((0x0a01 <= chr) && (0x0a02 >= chr)) || (0x0a3c == chr) ||
+      ((0x0a41 <= chr) && (0x0a42 >= chr)) ||
+      ((0x0a47 <= chr) && (0x0a48 >= chr)) ||
+      ((0x0a4b <= chr) && (0x0a4d >= chr)) ||
+      ((0x0a70 <= chr) && (0x0a71 >= chr)) ||
+      ((0x0a81 <= chr) && (0x0a82 >= chr)) || (0x0abc == chr) ||
+      ((0x0ac1 <= chr) && (0x0ac5 >= chr)) ||
+      ((0x0ac7 <= chr) && (0x0ac8 >= chr)) || (0x0acd == chr) ||
+      ((0x0ae2 <= chr) && (0x0ae3 >= chr)) || (0x0b01 == chr) ||
+      (0x0b3c == chr) || (0x0b3f == chr) ||
+      ((0x0b41 <= chr) && (0x0b43 >= chr)) || (0x0b4d == chr) ||
+      (0x0b56 == chr) || (0x0b82 == chr) || (0x0bc0 == chr) ||
+      (0x0bcd == chr) || ((0x0c3e <= chr) && (0x0c40 >= chr)) ||
+      ((0x0c46 <= chr) && (0x0c48 >= chr)) ||
+      ((0x0c4a <= chr) && (0x0c4d >= chr)) ||
+      ((0x0c55 <= chr) && (0x0c56 >= chr)) || (0x0cbc == chr) ||
+      (0x0cbf == chr) || (0x0cc6 == chr) ||
+      ((0x0ccc <= chr) && (0x0ccd >= chr)) ||
+      ((0x0ce2 <= chr) && (0x0ce3 >= chr)) ||
+      ((0x0d41 <= chr) && (0x0d43 >= chr)) || (0x0d4d == chr) ||
+      (0x0dca == chr) || ((0x0dd2 <= chr) && (0x0dd4 >= chr)) ||
+      (0x0dd6 == chr) || (0x0e31 == chr) ||
+      ((0x0e34 <= chr) && (0x0e3a >= chr)) ||
+      ((0x0e47 <= chr) && (0x0e4e >= chr)) || (0x0eb1 == chr) ||
+      ((0x0eb4 <= chr) && (0x0eb9 >= chr)) ||
+      ((0x0ebb <= chr) && (0x0ebc >= chr)) ||
+      ((0x0ec8 <= chr) && (0x0ecd >= chr)) ||
+      ((0x0f18 <= chr) && (0x0f19 >= chr)) || (0x0f35 == chr) ||
+      (0x0f37 == chr) || (0x0f39 == chr) ||
+      ((0x0f71 <= chr) && (0x0f7e >= chr)) ||
+      ((0x0f80 <= chr) && (0x0f84 >= chr)) ||
+      ((0x0f86 <= chr) && (0x0f87 >= chr)) ||
+      ((0x0f90 <= chr) && (0x0f97 >= chr)) ||
+      ((0x0f99 <= chr) && (0x0fbc >= chr)) || (0x0fc6 == chr) ||
+      ((0x102d <= chr) && (0x1030 >= chr)) || (0x1032 == chr) ||
+      ((0x1036 <= chr) && (0x1037 >= chr)) || (0x1039 == chr) ||
+      ((0x1058 <= chr) && (0x1059 >= chr)) ||
+      ((0x1160 <= chr) && (0x11ff >= chr)) || (0x135f == chr) ||
+      ((0x1712 <= chr) && (0x1714 >= chr)) ||
+      ((0x1732 <= chr) && (0x1734 >= chr)) ||
+      ((0x1752 <= chr) && (0x1753 >= chr)) ||
+      ((0x1772 <= chr) && (0x1773 >= chr)) ||
+      ((0x17b4 <= chr) && (0x17b5 >= chr)) ||
+      ((0x17b7 <= chr) && (0x17bd >= chr)) || (0x17c6 == chr) ||
+      ((0x17c9 <= chr) && (0x17d3 >= chr)) || (0x17dd == chr) ||
+      ((0x180b <= chr) && (0x180d >= chr)) || (0x18a9 == chr) ||
+      ((0x1920 <= chr) && (0x1922 >= chr)) ||
+      ((0x1927 <= chr) && (0x1928 >= chr)) || (0x1932 == chr) ||
+      ((0x1939 <= chr) && (0x193b >= chr)) ||
+      ((0x1a17 <= chr) && (0x1a18 >= chr)) ||
+      ((0x1b00 <= chr) && (0x1b03 >= chr)) || (0x1b34 == chr) ||
+      ((0x1b36 <= chr) && (0x1b3a >= chr)) || (0x1b3c == chr) ||
+      (0x1b42 == chr) || ((0x1b6b <= chr) && (0x1b73 >= chr)) ||
+      ((0x1dc0 <= chr) && (0x1dca >= chr)) ||
+      ((0x1dfe <= chr) && (0x1dff >= chr)) ||
+      ((0x200b <= chr) && (0x200f >= chr)) ||
+      ((0x202a <= chr) && (0x202e >= chr)) ||
+      ((0x2060 <= chr) && (0x2063 >= chr)) ||
+      ((0x206a <= chr) && (0x206f >= chr)) ||
+      ((0x20d0 <= chr) && (0x20ef >= chr)) ||
+      ((0x302a <= chr) && (0x302f >= chr)) ||
+      ((0x3099 <= chr) && (0x309a >= chr)) || (0xa806 == chr) ||
+      (0xa80b == chr) || ((0xa825 <= chr) && (0xa826 >= chr)) ||
+      (0xfb1e == chr) || ((0xfe00 <= chr) && (0xfe0f >= chr)) ||
+      ((0xfe20 <= chr) && (0xfe23 >= chr)) || (0xfeff == chr) ||
+      ((0xfff9 <= chr) && (0xfffb >= chr)) ||
+      ((0x10a01 <= chr) && (0x10a03 >= chr)) ||
+      ((0x10a05 <= chr) && (0x10a06 >= chr)) ||
+      ((0x10a0c <= chr) && (0x10a0f >= chr)) ||
+      ((0x10a38 <= chr) && (0x10a3a >= chr)) || (0x10a3f == chr) ||
+      ((0x1d167 <= chr) && (0x1d169 >= chr)) ||
+      ((0x1d173 <= chr) && (0x1d182 >= chr)) ||
+      ((0x1d185 <= chr) && (0x1d18b >= chr)) ||
+      ((0x1d1aa <= chr) && (0x1d1ad >= chr)) ||
+      ((0x1d242 <= chr) && (0x1d244 >= chr)) || (0xe0001 == chr) ||
+      ((0xe0020 <= chr) && (0xe007f >= chr)) ||
+      ((0xe0100 <= chr) && (0xe01ef >= chr))) {
+    return 0;
+  }
+
+  /* Wide (double-width) codepoints, mostly East Asian scripts. */
+  if ((0x1100 <= chr) &&
+      (((0x1100 <= chr) && (0x115f >= chr)) || (0x2329 == chr) ||
+       (0x232a == chr) ||
+       (((0x2e80 <= chr) && (0xa4cf >= chr)) && (0x303f != chr)) ||
+       ((0xac00 <= chr) && (0xd7a3 >= chr)) ||
+       ((0xf900 <= chr) && (0xfaff >= chr)) ||
+       ((0xfe10 <= chr) && (0xfe19 >= chr)) ||
+       ((0xfe30 <= chr) && (0xfe6f >= chr)) ||
+       ((0xff00 <= chr) && (0xff60 >= chr)) ||
+       ((0xffe0 <= chr) && (0xffe6 >= chr)) ||
+       ((0x20000 <= chr) && (0x2fffd >= chr)) ||
+       ((0x30000 <= chr) && (0x3fffd >= chr)))) {
+    return 2;
+  }
+
+  return 1;
 }
 
 utf8_int8_t *utf8catcodepoint(utf8_int8_t *str, utf8_int32_t chr, size_t n) {
@@ -1315,36 +1746,102 @@ utf8_constexpr14_impl int utf8isupper(utf8_int32_t chr) {
 }
 
 void utf8lwr(utf8_int8_t *utf8_restrict str) {
-  utf8_int32_t cp = 0;
-  utf8_int8_t *pn = utf8codepoint(str, &cp);
+  utf8_int8_t *read = str;
+  utf8_int8_t *write = str;
 
-  while (cp != 0) {
-    const utf8_int32_t lwr_cp = utf8lwrcodepoint(cp);
-    const size_t size = utf8codepointsize(lwr_cp);
+  for (;;) {
+    utf8_int32_t cp = 0;
+    utf8_int8_t *pn = read;
+    utf8_int32_t mapped_cp = 0;
+    size_t old_size = 0;
+    size_t i = 0;
 
-    if (lwr_cp != cp) {
-      utf8catcodepoint(str, lwr_cp, size);
+    /* Fast path: ASCII bytes are whole codepoints, only A-Z change. */
+    while ((0 == (0x80 & *read)) && ('\0' != *read)) {
+      if ('A' <= *read && 'Z' >= *read) {
+        *write = (utf8_int8_t)(*read + 32);
+      } else {
+        *write = *read;
+      }
+      read++;
+      write++;
     }
 
-    str = pn;
-    pn = utf8codepoint(str, &cp);
+    pn = utf8codepoint(read, &cp);
+    if (0 == cp) {
+      *write = '\0';
+      return;
+    }
+
+    old_size = (size_t)(pn - read);
+    mapped_cp = utf8lwrcodepoint(cp);
+    if (mapped_cp != cp &&
+        utf8codepointsize(mapped_cp) <= old_size) {
+      /* The mapped codepoint encodes to the same or fewer bytes, so it can
+       * be written in place. The write cursor never passes the read
+       * cursor. */
+      write = utf8catcodepoint(write, mapped_cp,
+                               utf8codepointsize(mapped_cp));
+    } else {
+      /* Either there is no mapping, or the mapping would need more bytes
+       * than the original codepoint - which an in-place conversion cannot
+       * provide - so the original bytes are kept. */
+      for (i = 0; i < old_size; i++) {
+        write[i] = read[i];
+      }
+      write += old_size;
+    }
+    read = pn;
   }
 }
 
 void utf8upr(utf8_int8_t *utf8_restrict str) {
-  utf8_int32_t cp = 0;
-  utf8_int8_t *pn = utf8codepoint(str, &cp);
+  utf8_int8_t *read = str;
+  utf8_int8_t *write = str;
 
-  while (cp != 0) {
-    const utf8_int32_t lwr_cp = utf8uprcodepoint(cp);
-    const size_t size = utf8codepointsize(lwr_cp);
+  for (;;) {
+    utf8_int32_t cp = 0;
+    utf8_int8_t *pn = read;
+    utf8_int32_t mapped_cp = 0;
+    size_t old_size = 0;
+    size_t i = 0;
 
-    if (lwr_cp != cp) {
-      utf8catcodepoint(str, lwr_cp, size);
+    /* Fast path: ASCII bytes are whole codepoints, only a-z change. */
+    while ((0 == (0x80 & *read)) && ('\0' != *read)) {
+      if ('a' <= *read && 'z' >= *read) {
+        *write = (utf8_int8_t)(*read - 32);
+      } else {
+        *write = *read;
+      }
+      read++;
+      write++;
     }
 
-    str = pn;
-    pn = utf8codepoint(str, &cp);
+    pn = utf8codepoint(read, &cp);
+    if (0 == cp) {
+      *write = '\0';
+      return;
+    }
+
+    old_size = (size_t)(pn - read);
+    mapped_cp = utf8uprcodepoint(cp);
+    if (mapped_cp != cp &&
+        utf8codepointsize(mapped_cp) <= old_size) {
+      /* The mapped codepoint encodes to the same or fewer bytes, so it can
+       * be written in place. The write cursor never passes the read
+       * cursor. */
+      write = utf8catcodepoint(write, mapped_cp,
+                               utf8codepointsize(mapped_cp));
+    } else {
+      /* Either there is no mapping, or the mapping would need more bytes
+       * than the original codepoint - which an in-place conversion cannot
+       * provide - so the original bytes are kept. */
+      for (i = 0; i < old_size; i++) {
+        write[i] = read[i];
+      }
+      write += old_size;
+    }
+    read = pn;
   }
 }
 
@@ -1358,6 +1855,14 @@ utf8_constexpr14_impl utf8_int32_t utf8lwrcodepoint(utf8_int32_t cp) {
     cp += 32;
   } else if ((0x0400 <= cp) && (0x040f >= cp)) {
     cp += 80;
+  } else if ((0x0531 <= cp) && (0x0556 >= cp)) {
+    /* Armenian */
+    cp += 48;
+  } else if ((0x13a0 <= cp) && (0x13ef >= cp)) {
+    /* Cherokee to Cherokee Supplement */
+    cp += 0x97d0;
+  } else if ((0x13f0 <= cp) && (0x13f5 >= cp)) {
+    cp += 8;
   } else if (((0x0100 <= cp) && (0x012f >= cp)) ||
              ((0x0132 <= cp) && (0x0137 >= cp)) ||
              ((0x014a <= cp) && (0x0177 >= cp)) ||
@@ -1369,13 +1874,27 @@ utf8_constexpr14_impl utf8_int32_t utf8lwrcodepoint(utf8_int32_t cp) {
              ((0x0246 <= cp) && (0x024f >= cp)) ||
              ((0x03d8 <= cp) && (0x03ef >= cp)) ||
              ((0x0460 <= cp) && (0x0481 >= cp)) ||
-             ((0x048a <= cp) && (0x04ff >= cp))) {
+             ((0x048a <= cp) && (0x04bf >= cp)) ||
+             ((0x04d0 <= cp) && (0x04ff >= cp)) ||
+             /* Cyrillic Supplement: even codepoints are uppercase */
+             ((0x0500 <= cp) && (0x052e >= cp)) ||
+             /* Latin Extended-C: even=upper ranges */
+             ((0x2c60 <= cp) && (0x2c61 >= cp)) ||
+             ((0x2c72 <= cp) && (0x2c73 >= cp)) ||
+             /* Latin Extended-D: even=upper ranges */
+             ((0xa722 <= cp) && (0xa72f >= cp)) ||
+             ((0xa732 <= cp) && (0xa76f >= cp)) ||
+             ((0xa77e <= cp) && (0xa787 >= cp)) ||
+             ((0xa790 <= cp) && (0xa793 >= cp)) ||
+             ((0xa796 <= cp) && (0xa7a9 >= cp)) ||
+             ((0xa7b4 <= cp) && (0xa7c3 >= cp))) {
     cp |= 0x1;
   } else if (((0x0139 <= cp) && (0x0148 >= cp)) ||
              ((0x0179 <= cp) && (0x017e >= cp)) ||
              ((0x01af <= cp) && (0x01b0 >= cp)) ||
              ((0x01b3 <= cp) && (0x01b6 >= cp)) ||
-             ((0x01cd <= cp) && (0x01dc >= cp))) {
+             ((0x01cd <= cp) && (0x01dc >= cp)) ||
+             ((0x04c1 <= cp) && (0x04ce >= cp))) {
     cp += 1;
     cp &= ~0x1;
   } else {
@@ -1384,6 +1903,9 @@ utf8_constexpr14_impl utf8_int32_t utf8lwrcodepoint(utf8_int32_t cp) {
       break;
     case 0x0178:
       cp = 0x00ff;
+      break;
+    case 0x04c0:
+      cp = 0x04cf;
       break;
     case 0x0243:
       cp = 0x0180;
@@ -1505,6 +2027,89 @@ utf8_constexpr14_impl utf8_int32_t utf8lwrcodepoint(utf8_int32_t cp) {
     case 0x03fa:
       cp = 0x03fb;
       break;
+    /* Latin Extended-C individual mappings */
+    case 0x2c60:
+      cp = 0x2c61;
+      break;
+    case 0x2c62:
+      cp = 0x026b;
+      break;
+    case 0x2c63:
+      cp = 0x1d7d;
+      break;
+    case 0x2c64:
+      cp = 0x027d;
+      break;
+    /* Latin Extended-C odd=upper pairs (upper odd -> lower even = upper+1) */
+    case 0x2c67:
+      cp = 0x2c68;
+      break;
+    case 0x2c69:
+      cp = 0x2c6a;
+      break;
+    case 0x2c6b:
+      cp = 0x2c6c;
+      break;
+    case 0x2c75:
+      cp = 0x2c76;
+      break;
+    case 0x2c6d:
+      cp = 0x0251;
+      break;
+    case 0x2c6e:
+      cp = 0x0271;
+      break;
+    case 0x2c6f:
+      cp = 0x0250;
+      break;
+    case 0x2c70:
+      cp = 0x0252;
+      break;
+    /* Latin Extended-D individual mappings */
+    /* Odd=upper pairs: A779->A77A, A77B->A77C, A78B->A78C */
+    case 0xa779:
+      cp = 0xa77a;
+      break;
+    case 0xa77b:
+      cp = 0xa77c;
+      break;
+    case 0xa78b:
+      cp = 0xa78c;
+      break;
+    case 0xa77d:
+      cp = 0x1d79;
+      break;
+    case 0xa78d:
+      cp = 0x0265;
+      break;
+    case 0xa7aa:
+      cp = 0x0266;
+      break;
+    case 0xa7ab:
+      cp = 0x025c;
+      break;
+    case 0xa7ac:
+      cp = 0x0261;
+      break;
+    case 0xa7ad:
+      cp = 0x026c;
+      break;
+    case 0xa7ae:
+      cp = 0x026a;
+      break;
+    case 0xa7b0:
+      cp = 0x029e;
+      break;
+    case 0xa7b1:
+      cp = 0x0287;
+      break;
+    case 0xa7b2:
+      cp = 0x029d;
+      break;
+    case 0xa7b3:
+      cp = 0xab53;
+      break;
+    /* U+1C80..U+1C88 are historic lowercase Cyrillic forms; already lowercase */
     }
   }
 
@@ -1521,6 +2126,14 @@ utf8_constexpr14_impl utf8_int32_t utf8uprcodepoint(utf8_int32_t cp) {
     cp -= 32;
   } else if ((0x0450 <= cp) && (0x045f >= cp)) {
     cp -= 80;
+  } else if ((0x0561 <= cp) && (0x0586 >= cp)) {
+    /* Armenian */
+    cp -= 48;
+  } else if ((0xab70 <= cp) && (0xabbf >= cp)) {
+    /* Cherokee Supplement to Cherokee */
+    cp -= 0x97d0;
+  } else if ((0x13f8 <= cp) && (0x13fd >= cp)) {
+    cp -= 8;
   } else if (((0x0100 <= cp) && (0x012f >= cp)) ||
              ((0x0132 <= cp) && (0x0137 >= cp)) ||
              ((0x014a <= cp) && (0x0177 >= cp)) ||
@@ -1532,13 +2145,26 @@ utf8_constexpr14_impl utf8_int32_t utf8uprcodepoint(utf8_int32_t cp) {
              ((0x0246 <= cp) && (0x024f >= cp)) ||
              ((0x03d8 <= cp) && (0x03ef >= cp)) ||
              ((0x0460 <= cp) && (0x0481 >= cp)) ||
-             ((0x048a <= cp) && (0x04ff >= cp))) {
+             ((0x048a <= cp) && (0x04bf >= cp)) ||
+             ((0x04d0 <= cp) && (0x04ff >= cp)) ||
+             /* Cyrillic Supplement: odd codepoints are lowercase (even=upper) */
+             ((0x0501 <= cp) && (0x052f >= cp)) ||
+             /* Latin Extended-C: odd=lower ranges (even=upper) */
+             ((0x2c73 <= cp) && (0x2c73 >= cp)) ||
+             /* Latin Extended-D: odd=lower ranges (even=upper) */
+             ((0xa722 <= cp) && (0xa72f >= cp)) ||
+             ((0xa732 <= cp) && (0xa76f >= cp)) ||
+             ((0xa77e <= cp) && (0xa787 >= cp)) ||
+             ((0xa790 <= cp) && (0xa793 >= cp)) ||
+             ((0xa796 <= cp) && (0xa7a9 >= cp)) ||
+             ((0xa7b4 <= cp) && (0xa7c3 >= cp))) {
     cp &= ~0x1;
   } else if (((0x0139 <= cp) && (0x0148 >= cp)) ||
              ((0x0179 <= cp) && (0x017e >= cp)) ||
              ((0x01af <= cp) && (0x01b0 >= cp)) ||
              ((0x01b3 <= cp) && (0x01b6 >= cp)) ||
-             ((0x01cd <= cp) && (0x01dc >= cp))) {
+             ((0x01cd <= cp) && (0x01dc >= cp)) ||
+             ((0x04c1 <= cp) && (0x04ce >= cp))) {
     cp -= 1;
     cp |= 0x1;
   } else {
@@ -1547,6 +2173,13 @@ utf8_constexpr14_impl utf8_int32_t utf8uprcodepoint(utf8_int32_t cp) {
       break;
     case 0x00ff:
       cp = 0x0178;
+      break;
+    case 0x04cf:
+      cp = 0x04c0;
+      break;
+    case 0x03c2:
+      /* final sigma has no uppercase form of its own */
+      cp = 0x03a3;
       break;
     case 0x0180:
       cp = 0x0243;
@@ -1668,6 +2301,117 @@ utf8_constexpr14_impl utf8_int32_t utf8uprcodepoint(utf8_int32_t cp) {
     case 0x03fb:
       cp = 0x03fa;
       break;
+    /* Latin Extended-C individual reverse mappings (lowercase -> uppercase) */
+    case 0x2c61:
+      cp = 0x2c60;
+      break;
+    /* Latin Extended-C even=lower (odd=upper) pairs: upr(even) = even-1 */
+    case 0x2c68:
+      cp = 0x2c67;
+      break;
+    case 0x2c6a:
+      cp = 0x2c69;
+      break;
+    case 0x2c6c:
+      cp = 0x2c6b;
+      break;
+    case 0x2c73:
+      cp = 0x2c72;
+      break;
+    case 0x2c76:
+      cp = 0x2c75;
+      break;
+    case 0x026b:
+      cp = 0x2c62;
+      break;
+    case 0x1d7d:
+      cp = 0x2c63;
+      break;
+    case 0x027d:
+      cp = 0x2c64;
+      break;
+    case 0x0251:
+      cp = 0x2c6d;
+      break;
+    case 0x0271:
+      cp = 0x2c6e;
+      break;
+    case 0x0250:
+      cp = 0x2c6f;
+      break;
+    case 0x0252:
+      cp = 0x2c70;
+      break;
+    /* Latin Extended-D individual reverse mappings */
+    /* Even=lower (odd=upper) pairs: upr(even) = even-1 */
+    case 0xa77a:
+      cp = 0xa779;
+      break;
+    case 0xa77c:
+      cp = 0xa77b;
+      break;
+    case 0xa78c:
+      cp = 0xa78b;
+      break;
+    case 0x1d79:
+      cp = 0xa77d;
+      break;
+    case 0x0265:
+      cp = 0xa78d;
+      break;
+    case 0x0266:
+      cp = 0xa7aa;
+      break;
+    case 0x025c:
+      cp = 0xa7ab;
+      break;
+    case 0x0261:
+      cp = 0xa7ac;
+      break;
+    case 0x026c:
+      cp = 0xa7ad;
+      break;
+    case 0x026a:
+      cp = 0xa7ae;
+      break;
+    case 0x029e:
+      cp = 0xa7b0;
+      break;
+    case 0x0287:
+      cp = 0xa7b1;
+      break;
+    case 0x029d:
+      cp = 0xa7b2;
+      break;
+    case 0xab53:
+      cp = 0xa7b3;
+      break;
+    /* Cyrillic Extended-C: historic lowercase -> Cyrillic uppercase */
+    case 0x1c80:
+      cp = 0x0412;
+      break;
+    case 0x1c81:
+      cp = 0x0414;
+      break;
+    case 0x1c82:
+      cp = 0x041e;
+      break;
+    case 0x1c83:
+      cp = 0x0421;
+      break;
+    case 0x1c84:
+    case 0x1c85:
+      cp = 0x0422;
+      break;
+    case 0x1c86:
+      cp = 0x042a;
+      break;
+    case 0x1c87:
+      cp = 0x0462;
+      break;
+    case 0x1c88:
+      cp = 0xa64a;
+      break;
     }
   }
 
@@ -1679,27 +2423,42 @@ utf8rcodepoint(const utf8_int8_t *utf8_restrict str,
                utf8_int32_t *utf8_restrict out_codepoint) {
   const utf8_int8_t *s = (const utf8_int8_t *)str;
 
-  if (0xf0 == (0xf8 & s[0])) {
-    /* 4 byte utf8 codepoint */
-    *out_codepoint = ((0x07 & s[0]) << 18) | ((0x3f & s[1]) << 12) |
-                     ((0x3f & s[2]) << 6) | (0x3f & s[3]);
-  } else if (0xe0 == (0xf0 & s[0])) {
-    /* 3 byte utf8 codepoint */
-    *out_codepoint =
-        ((0x0f & s[0]) << 12) | ((0x3f & s[1]) << 6) | (0x3f & s[2]);
-  } else if (0xc0 == (0xe0 & s[0])) {
-    /* 2 byte utf8 codepoint */
-    *out_codepoint = ((0x1f & s[0]) << 6) | (0x3f & s[1]);
-  } else {
-    /* 1 byte utf8 codepoint otherwise */
-    *out_codepoint = s[0];
-  }
+  /* utf8codepoint stops at a NUL, so a truncated sequence is not over-read. */
+  (void)utf8codepoint(s, out_codepoint);
 
   do {
     s--;
   } while ((0 != (0x80 & s[0])) && (0x80 == (0xc0 & s[0])));
 
   return (utf8_int8_t *)s;
+}
+
+utf8_int8_t *
+utf8sep(utf8_int8_t ** stringp, const utf8_int8_t *delim)
+{ utf8_int8_t *p, *t;
+
+  if ((utf8_null == stringp) || (utf8_null == *stringp) || (utf8_null == delim)) {
+    return utf8_null;
+  }
+
+  t = p = *stringp;
+
+  while ('\0' != *p) { 
+    utf8_int8_t *n;
+    utf8_int32_t c;
+
+    n = utf8codepoint(p, &c);
+    if (utf8_null == utf8chr(delim, c)) {
+      p = n;
+    }
+    else { 
+      *p = '\0';
+      *stringp = n;
+      return t;
+    }
+  }
+  *stringp = utf8_null;
+  return t;
 }
 
 #undef utf8_restrict
