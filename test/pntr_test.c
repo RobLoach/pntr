@@ -1491,6 +1491,40 @@ MODULE(pntr, {
         EQUALS(pntr_get_error_code(), PNTR_ERROR_NONE);
     });
 
+    IT("pntr_new_image(): sizes that overflow an int", {
+        // A pitch of width * 4 would wrap around to 0.
+        pntr_set_error(PNTR_ERROR_NONE);
+        EQUALS(pntr_new_image(0x40000000, 1), NULL);
+        EQUALS(pntr_get_error_code(), PNTR_ERROR_INVALID_ARGS);
+        pntr_set_error(PNTR_ERROR_NONE);
+
+        // So would the total size, even with a pitch that fits.
+        EQUALS(pntr_new_image(65536, 65536), NULL);
+        EQUALS(pntr_get_error_code(), PNTR_ERROR_INVALID_ARGS);
+        pntr_set_error(PNTR_ERROR_NONE);
+        EQUALS(pntr_gen_image_color(INT_MAX, INT_MAX, PNTR_RED), NULL);
+        EQUALS(pntr_get_error_code(), PNTR_ERROR_INVALID_ARGS);
+        pntr_set_error(PNTR_ERROR_NONE);
+
+        // One pixel past the limit is refused, and normal sizes still work.
+        EQUALS(pntr_new_image(INT_MAX / 4 + 1, 1), NULL);
+        EQUALS(pntr_get_error_code(), PNTR_ERROR_INVALID_ARGS);
+        pntr_set_error(PNTR_ERROR_NONE);
+        pntr_image* image = pntr_new_image(640, 480);
+        NEQUALS(image, NULL);
+        EQUALS(image->pitch, 640 * 4);
+        EQUALS(pntr_get_error_code(), PNTR_ERROR_NONE);
+        pntr_unload_image(image);
+
+        // The pixel data size can't overflow either.
+        EQUALS(pntr_get_pixel_data_size(65536, 65536, PNTR_PIXELFORMAT_RGBA8888), 0);
+        EQUALS(pntr_get_error_code(), PNTR_ERROR_INVALID_ARGS);
+        pntr_set_error(PNTR_ERROR_NONE);
+        EQUALS(pntr_get_pixel_data_size(INT_MAX, 1, PNTR_PIXELFORMAT_GRAYSCALE), INT_MAX);
+        EQUALS(pntr_get_pixel_data_size(640, 480, PNTR_PIXELFORMAT_RGBA8888), 640 * 480 * 4);
+        EQUALS(pntr_get_error_code(), PNTR_ERROR_NONE);
+    });
+
     IT("pntr_set_error(PNTR_ERROR_NONE) clears the error state", {
         // Any reported error is forgotten, leaving nothing behind to mislead the caller.
         pntr_set_error(PNTR_ERROR_UNKNOWN);
@@ -5497,6 +5531,14 @@ MODULE(pntr, {
             EQUALS(pntr_load_font_ttf_from_memory(NULL, bytes, 20), NULL);
             EQUALS(pntr_load_font_ttf_from_memory(fileData, 0, 20), NULL);
             EQUALS(pntr_load_font_ttf_from_memory(fileData, bytes, 0), NULL);
+            pntr_set_error(PNTR_ERROR_NONE);
+
+            // A font size whose atlas would overflow an int.
+            EQUALS(pntr_load_font_ttf_from_memory(fileData, bytes, INT_MAX), NULL);
+            EQUALS(pntr_get_error_code(), PNTR_ERROR_INVALID_ARGS);
+            pntr_set_error(PNTR_ERROR_NONE);
+            EQUALS(pntr_load_font_ttf_from_memory(fileData, bytes, 100000), NULL);
+            EQUALS(pntr_get_error_code(), PNTR_ERROR_INVALID_ARGS);
             pntr_set_error(PNTR_ERROR_NONE);
 
             // The real font still loads, and matches the file system loader.

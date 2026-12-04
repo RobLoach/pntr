@@ -1713,7 +1713,8 @@ PNTR_API void* pntr_set_error(pntr_error error) {
  * @see pntr_gen_image_color()
  */
 PNTR_API pntr_image* pntr_new_image(int width, int height) {
-    if (width <= 0 || height <= 0) {
+    // The pitch and pixel indices are ints, so the whole image must fit in INT_MAX bytes.
+    if (width <= 0 || height <= 0 || width > INT_MAX / (int)sizeof(pntr_color) / height) {
         return (pntr_image*)pntr_set_error(PNTR_ERROR_INVALID_ARGS);
     }
 
@@ -6454,8 +6455,16 @@ PNTR_API pntr_font* pntr_load_font_ttf_from_memory(const unsigned char* fileData
         // Create the bitmap data with ample space based on the font size
         int columns = 32;
         int rows = (PNTR_FONT_TTF_GLYPH_NUM + columns - 1) / columns; // Round up so every glyph has a cell
+        if (fontSize > INT_MAX / columns || fontSize > INT_MAX / rows) {
+            return (pntr_font*)pntr_set_error(PNTR_ERROR_INVALID_ARGS);
+        }
         int width = fontSize * columns;
         int height = fontSize * rows;
+
+        // The atlas is made into an image, so it must fit in one.
+        if (width > INT_MAX / (int)sizeof(pntr_color) / height) {
+            return (pntr_font*)pntr_set_error(PNTR_ERROR_INVALID_ARGS);
+        }
         unsigned char* bitmap = (unsigned char*)PNTR_MALLOC((size_t)width * (size_t)height);
         if (bitmap == NULL) {
             return (pntr_font*)pntr_set_error(PNTR_ERROR_NO_MEMORY);
@@ -6894,7 +6903,7 @@ PNTR_API bool pntr_save_file(const char *fileName, const void *data, unsigned in
  * @param pixelFormat The pixel format of the image data.
  *
  * @return The size of the image data, in bytes, or 0 when the width or height are zero or
- * less.
+ * less, or the size would not fit in an int.
  *
  * @see pntr_image_to_pixelformat()
  * @see pntr_get_error_code()
@@ -6923,9 +6932,14 @@ PNTR_API int pntr_get_pixel_data_size(int width, int height, pntr_pixelformat pi
             break;
     }
 
-    // Divide before multiplying to keep the result from overflowing sooner than it has to.
     // Every bitsPerPixel above is a whole number of bytes, so this stays exact.
-    return bitsPerPixel / bitsPerByte * width * height; // Bytes
+    int bytesPerPixel = bitsPerPixel / bitsPerByte;
+    if (width > INT_MAX / bytesPerPixel / height) {
+        pntr_set_error(PNTR_ERROR_INVALID_ARGS);
+        return 0;
+    }
+
+    return bytesPerPixel * width * height; // Bytes
 }
 
 /**
