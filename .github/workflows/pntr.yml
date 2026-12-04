@@ -53,6 +53,15 @@ jobs:
         cmake --build build
         ctest --test-dir build -V
 
+    - name: Release build
+      # -Wmaybe-uninitialized only runs once the optimizer does, so a warning can be
+      # invisible at -O0 and fatal under -Werror at -O2. That is how a Release build broke
+      # without the Debug build above noticing (#272).
+      run: |
+        cmake -B build-release -DCMAKE_BUILD_TYPE=Release -DPNTR_BUILD_EXAMPLES=false
+        cmake --build build-release
+        ctest --test-dir build-release
+
     - name: Sanitizers
       # The most valuable step in this file. A Debug ctest run passes perfectly happily
       # while reading past the end of an image, which is how four out-of-bounds reads and
