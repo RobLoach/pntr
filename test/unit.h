@@ -134,7 +134,7 @@ License:
 #endif
 
 #define MODULE(name, ...) \
-    int32_t UNIT_JOIN2(module__,name)() { \
+    int32_t UNIT_JOIN2(module__,name)(void) { \
         printf("--------------------------------------\n"); \
         printf(" module: %s\n", #name); \
         printf("--------------------------------------\n"); \
@@ -211,7 +211,7 @@ License:
     #pragma warning(disable : 4127) // Conditional expression is constant
 #endif
 
-typedef int32_t (*unit_case)();
+typedef int32_t (*unit_case)(void);
 
 #define UNIT_CREATE(name) \
     const char *unit_name = name; \

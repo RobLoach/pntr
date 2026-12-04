@@ -47,7 +47,7 @@
     #define PNTR_TEST_PIXEL_COLOR_BYTES { 18, 52, 86, 120 } /* red, green, blue, alpha */
 #endif
 
-bool pntr_utf8() {
+bool pntr_utf8(void) {
     #ifdef PNTR_ENABLE_UTF8
         return true;
     #else
@@ -99,7 +99,7 @@ pntr_color pntr_test_color_alpha(pntr_color color, unsigned char alpha) {
  *
  * Used to exercise a genuine write failure, as opposed to a failure to open.
  */
-const char* pntr_test_unwritable_file() {
+const char* pntr_test_unwritable_file(void) {
     #ifdef __linux__
         return "/dev/full";
     #else
@@ -110,7 +110,7 @@ const char* pntr_test_unwritable_file() {
 /**
  * Whether JPEG images can be loaded back in. Saving them is always available.
  */
-bool pntr_jpeg() {
+bool pntr_jpeg(void) {
     #if defined(PNTR_ENABLE_JPEG) && !defined(PNTR_NO_LOAD_IMAGE)
         return true;
     #else
@@ -126,7 +126,7 @@ bool pntr_jpeg() {
  *
  * @see PNTR_CUTE_PNG
  */
-bool pntr_bmp() {
+bool pntr_bmp(void) {
     #ifdef PNTR_CUTE_PNG
         return false;
     #else
@@ -142,7 +142,7 @@ bool pntr_bmp() {
  *
  * @see PNTR_CUTE_PNG
  */
-bool pntr_cute_png_null_args() {
+bool pntr_cute_png_null_args(void) {
     #ifdef PNTR_CUTE_PNG
         unsigned int dataSize = 100;
         bool saveRefused = pntr_cute_png_save_image_to_memory(NULL, PNTR_IMAGE_TYPE_PNG, &dataSize) == NULL
@@ -208,7 +208,7 @@ bool pntr_test_string_equals(const char* a, const char* b) {
  * what makes it report a different error than a file that isn't there at all. Windows
  * refuses the open outright, so both report a failure to open there.
  */
-bool pntr_test_directory_opens() {
+bool pntr_test_directory_opens(void) {
     FILE* directory = fopen(".", "rb");
     if (directory == NULL) {
         return false;
@@ -569,7 +569,7 @@ pntr_rectangle pntr_test_rotozoom_bounds(pntr_image* src, float degrees, float o
  *
  * @see PNTR_NO_LOAD_IMAGE
  */
-bool pntr_image_loading() {
+bool pntr_image_loading(void) {
     #ifdef _PNTR_LOAD_IMAGE_DISABLED
         return false;
     #else
@@ -582,7 +582,7 @@ bool pntr_image_loading() {
  *
  * @see PNTR_NO_SAVE_IMAGE
  */
-bool pntr_image_saving() {
+bool pntr_image_saving(void) {
     #ifdef _PNTR_SAVE_IMAGE_DISABLED
         return false;
     #else
@@ -600,7 +600,7 @@ bool pntr_image_saving() {
  *
  * @see PNTR_NO_STDIO
  */
-bool pntr_file_io() {
+bool pntr_file_io(void) {
     #if defined(_PNTR_LOAD_FILE_DISABLED) || defined(_PNTR_SAVE_FILE_DISABLED)
         return false;
     #else
@@ -617,7 +617,7 @@ bool pntr_file_io() {
  * @see pntr_file_io()
  * @see pntr_image_loading()
  */
-bool pntr_image_from_file() {
+bool pntr_image_from_file(void) {
     return pntr_file_io() && pntr_image_loading();
 }
 
@@ -626,7 +626,7 @@ bool pntr_image_from_file() {
  *
  * @see PNTR_NO_BMP
  */
-bool pntr_bmp_loading() {
+bool pntr_bmp_loading(void) {
     #ifdef PNTR_NO_BMP
         return false;
     #else
@@ -639,7 +639,7 @@ bool pntr_bmp_loading() {
  *
  * @see pntr_jpeg()
  */
-bool pntr_jpeg_saving() {
+bool pntr_jpeg_saving(void) {
     #ifdef PNTR_CUTE_PNG
         // cute_png is a PNG-only backend, so it never writes a JPEG.
         return false;
@@ -1340,7 +1340,7 @@ int pntr_test_partial_alpha_count(pntr_image* image) {
  *
  * @see PNTR_NO_ALPHABLEND
  */
-bool pntr_alphablend() {
+bool pntr_alphablend(void) {
     #ifdef PNTR_NO_ALPHABLEND
         return false;
     #else
@@ -1382,7 +1382,7 @@ int pntr_test_blended_count(pntr_image* image) {
  *
  * @see PNTR_ENABLE_VARGS
  */
-bool pntr_vargs() {
+bool pntr_vargs(void) {
     #ifdef PNTR_ENABLE_VARGS
         return true;
     #else
@@ -9177,7 +9177,7 @@ MODULE(pntr, {
     });
 })
 
-int main() {
+int main(void) {
     UNIT_CREATE("pntr");
     UNIT_MODULE(pntr);
     UNIT_MODULE(pntr_math);
