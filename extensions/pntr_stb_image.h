@@ -103,7 +103,9 @@ pntr_image* pntr_stb_image_load_image_from_memory(pntr_image_type type, const un
     #pragma GCC diagnostic ignored "-Wunused-variable"
     #pragma GCC diagnostic ignored "-Wsign-compare"
     #pragma GCC diagnostic ignored "-Wunused-value"
-    #pragma GCC diagnostic ignored "-Wmaybe-uninitialized" // gcc -O2 and up, unknown to clang
+    #ifndef __clang__
+        #pragma GCC diagnostic ignored "-Wmaybe-uninitialized" // gcc -O2 and up, unknown to clang
+    #endif
 #endif // defined(__GNUC__) || defined(__clang__)
 
 #ifndef PNTR_STB_IMAGE_H

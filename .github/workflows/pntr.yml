@@ -62,6 +62,16 @@ jobs:
         cmake --build build-release
         ctest --test-dir build-release
 
+    - name: Clang
+      # Everything else here is gcc, and clang warns about things gcc doesn't, like an int
+      # quietly widened to a float. pntr is a header that lands in other people's builds, so
+      # it has to compile clean under both. clang comes preinstalled on the runner.
+      run: |
+        cd test
+        clang -std=c99 -O2 -Wall -Wextra -Wpedantic -Werror -Wconversion -Wsign-conversion \
+          -o pntr_test_clang pntr_test.c -lm
+        ./pntr_test_clang
+
     - name: Sanitizers
       # The most valuable step in this file. A Debug ctest run passes perfectly happily
       # while reading past the end of an image, which is how four out-of-bounds reads and

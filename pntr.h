@@ -1266,7 +1266,7 @@ extern "C" {
         static float _pntr_ceilf(float x) {
             if (x >= 0.0f) {
                 int i = (int)x;
-                return (x > i) ? (float)i + 1.0f : (float)i;
+                return (x > (float)i) ? (float)i + 1.0f : (float)i;
             } else {
                 int t = (int)x;
                 float r = x - (float)t;
@@ -1322,7 +1322,7 @@ extern "C" {
          *
          * @see https://en.cppreference.com/w/c/numeric/math/fmod
          */
-        #define PNTR_FMODF(dividend, divisor) ((divisor) == 0.0f ? 0.0f : (dividend) - ((int)((dividend) / (divisor))) * (divisor))
+        #define PNTR_FMODF(dividend, divisor) ((divisor) == 0.0f ? 0.0f : (dividend) - (float)((int)((dividend) / (divisor))) * (divisor))
     #endif  // PNTR_FMOD
 #else
     #ifndef PNTR_SINF
@@ -1443,11 +1443,11 @@ extern "C" {
                 static float _pntr_pow(float base, float exponent) {
                     float result = 1.0f;
                     if (exponent >= 0) {
-                        for (int i = 0; i < exponent; i++) {
+                        for (int i = 0; (float)i < exponent; i++) {
                             result *= base;
                         }
                     } else {
-                        for (int i = 0; i > exponent; i--) {
+                        for (int i = 0; (float)i > exponent; i--) {
                             result /= base;
                         }
                     }
@@ -8032,7 +8032,7 @@ PNTR_API void pntr_draw_image_rotozoom(pntr_image* dst, pntr_image* src, pntr_re
             srcX = rotX / scaleX;
             srcY = rotY / scaleY;
 
-            if (srcX < 0 || srcX >= srcRect.width || srcY < 0 || srcY >= srcRect.height) {
+            if (srcX < 0 || srcX >= (float)srcRect.width || srcY < 0 || srcY >= (float)srcRect.height) {
                 continue;
             }
 
@@ -8338,7 +8338,7 @@ PNTR_API void pntr_draw_image_rotated_rec(pntr_image* dst, pntr_image* src, pntr
             srcY = (float)(x - newWidth / 2) * sinTheta + (float)(y - newHeight / 2) * cosTheta + centerY;
 
             // Only draw from the source rectangle.
-            if (srcX < 0 || srcX >= srcRect.width || srcY < 0 || srcY >= srcRect.height) {
+            if (srcX < 0 || srcX >= (float)srcRect.width || srcY < 0 || srcY >= (float)srcRect.height) {
                 continue;
             }
 
