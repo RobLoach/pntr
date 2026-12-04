@@ -5082,13 +5082,16 @@ PNTR_API pntr_image* pntr_image_resize(pntr_image* image, int newWidth, int newH
         break;
         case PNTR_FILTER_NEARESTNEIGHBOR:
         default: {
-            int xRatio = (image->width << 16) / newWidth + 1;
-            int yRatio = (image->height << 16) / newHeight + 1;
+            // 16.16 fixed point in 64 bits, so wide images and large upscales don't overflow.
+            int64_t xRatio = ((int64_t)image->width << 16) / newWidth + 1;
+            int64_t yRatio = ((int64_t)image->height << 16) / newHeight + 1;
 
             for (int y = 0; y < newHeight; y++) {
-                int y2 = (y * yRatio) >> 16;
+                // The + 1 on the ratio can step past the last pixel, so clamp to it.
+                int y2 = PNTR_MIN((int)((y * yRatio) >> 16), image->height - 1);
                 for (int x = 0; x < newWidth; x++) {
-                    PNTR_PIXEL(output, x, y) = PNTR_PIXEL(image, (x * xRatio) >> 16, y2);
+                    int x2 = PNTR_MIN((int)((x * xRatio) >> 16), image->width - 1);
+                    PNTR_PIXEL(output, x, y) = PNTR_PIXEL(image, x2, y2);
                 }
             }
         }

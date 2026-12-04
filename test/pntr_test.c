@@ -6402,6 +6402,44 @@ MODULE(pntr, {
         pntr_unload_image(image);
     });
 
+    IT("pntr_image_resize(PNTR_FILTER_NEARESTNEIGHBOR) stays inside the source", {
+        pntr_image* image = pntr_gen_image_color(1, 1, PNTR_RED);
+        NEQUALS(image, NULL);
+
+        pntr_image* wide = pntr_image_resize(image, 70000, 1, PNTR_FILTER_NEARESTNEIGHBOR);
+        NEQUALS(wide, NULL);
+        bool allRed = true;
+        for (int x = 0; x < wide->width; x++) {
+            allRed = allRed && pntr_image_get_color(wide, x, 0).value == PNTR_RED.value;
+        }
+        EQUALS(allRed, true);
+        pntr_unload_image(wide);
+
+        pntr_image* tall = pntr_image_resize(image, 1, 70000, PNTR_FILTER_NEARESTNEIGHBOR);
+        NEQUALS(tall, NULL);
+        allRed = true;
+        for (int y = 0; y < tall->height; y++) {
+            allRed = allRed && pntr_image_get_color(tall, 0, y).value == PNTR_RED.value;
+        }
+        EQUALS(allRed, true);
+        pntr_unload_image(tall);
+        pntr_unload_image(image);
+
+        // Downscaling 4x1 to 2x1 picks columns 0 and 2.
+        image = pntr_new_image(4, 1);
+        NEQUALS(image, NULL);
+        pntr_draw_point(image, 0, 0, PNTR_RED);
+        pntr_draw_point(image, 1, 0, PNTR_GREEN);
+        pntr_draw_point(image, 2, 0, PNTR_BLUE);
+        pntr_draw_point(image, 3, 0, PNTR_WHITE);
+        pntr_image* small = pntr_image_resize(image, 2, 1, PNTR_FILTER_NEARESTNEIGHBOR);
+        NEQUALS(small, NULL);
+        COLOREQUALS(pntr_image_get_color(small, 0, 0), PNTR_RED);
+        COLOREQUALS(pntr_image_get_color(small, 1, 0), PNTR_BLUE);
+        pntr_unload_image(small);
+        pntr_unload_image(image);
+    });
+
     IT("pntr_image_scale()", {
         pntr_image* image = pntr_new_image(100, 200);
         NEQUALS(image, NULL);
