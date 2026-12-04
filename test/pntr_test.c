@@ -7106,6 +7106,7 @@ MODULE(pntr, {
             EQUALS(loadedImage->height, height);
             COLOREQUALS(pntr_image_get_color(loadedImage, 15, 15), PNTR_GREEN);
             pntr_unload_image(loadedImage);
+            remove("saveImage.png");
         });
     }
     else {
@@ -9137,6 +9138,7 @@ MODULE(pntr, {
 
             if (pntr_image_saving()) {
                 EQUALS(pntr_save_image(image, "pntr_test_utf8.png"), true);
+                remove("pntr_test_utf8.png");
             }
             else {
                 EQUALS(pntr_save_image(image, "pntr_test_utf8.png"), false);

@@ -5,3 +5,6 @@ build*/
 Testing
 package-lock.json
 node_modules
+# Files the test suite writes, and removes again once it passes
+/test/saveImage.*
+/test/pntr_test_utf8.png
