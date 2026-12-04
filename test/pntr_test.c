@@ -135,6 +135,32 @@ bool pntr_bmp() {
 }
 
 /**
+ * Whether the cute_png entry points refuse NULL with PNTR_ERROR_INVALID_ARGS.
+ *
+ * They can be called directly rather than through pntr_load_image() and pntr_save_image(),
+ * so they check their own arguments. Always true for any other backend.
+ *
+ * @see PNTR_CUTE_PNG
+ */
+bool pntr_cute_png_null_args() {
+    #ifdef PNTR_CUTE_PNG
+        unsigned int dataSize = 100;
+        bool saveRefused = pntr_cute_png_save_image_to_memory(NULL, PNTR_IMAGE_TYPE_PNG, &dataSize) == NULL
+            && dataSize == 0
+            && pntr_get_error_code() == PNTR_ERROR_INVALID_ARGS;
+        pntr_set_error(PNTR_ERROR_NONE);
+
+        bool loadRefused = pntr_cute_png_load_image_from_memory(PNTR_IMAGE_TYPE_PNG, NULL, 0) == NULL
+            && pntr_get_error_code() == PNTR_ERROR_INVALID_ARGS;
+        pntr_set_error(PNTR_ERROR_NONE);
+
+        return saveRefused && loadRefused;
+    #else
+        return true;
+    #endif
+}
+
+/**
  * Every value of pntr_error, so that each one can be checked for a message of its own.
  *
  * PNTR_ERROR_NONE is first, as it's the only one that has no message.
@@ -7205,6 +7231,9 @@ MODULE(pntr, {
             EQUALS(nothing, NULL);
             EQUALS(pntr_get_error_code(), PNTR_ERROR_INVALID_ARGS);
             pntr_set_error(PNTR_ERROR_NONE);
+
+            // The cute_png entry points can be called directly, so they check for NULL too.
+            EQUALS(pntr_cute_png_null_args(), true);
 
             pntr_unload_image(image);
         });

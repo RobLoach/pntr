@@ -137,6 +137,10 @@ unsigned char* pntr_cute_png_save_image_to_memory(pntr_image* image, pntr_image_
 #endif // defined(__GNUC__) || defined(__clang__)
 
 pntr_image* pntr_cute_png_load_image_from_memory(pntr_image_type type, const unsigned char *fileData, unsigned int dataSize) {
+    if (fileData == NULL || dataSize == 0) {
+        return (pntr_image*)pntr_set_error(PNTR_ERROR_INVALID_ARGS);
+    }
+
     if (!(type == PNTR_IMAGE_TYPE_PNG || type == PNTR_IMAGE_TYPE_UNKNOWN)) {
         return (pntr_image*)pntr_set_error(PNTR_ERROR_NOT_SUPPORTED);
     }
@@ -162,6 +166,10 @@ unsigned char* pntr_cute_png_save_image_to_memory(pntr_image* image, pntr_image_
     // pntr_stb_image_save_image_to_memory() does.
     if (dataSize != NULL) {
         *dataSize = 0;
+    }
+
+    if (image == NULL) {
+        return (unsigned char*)pntr_set_error(PNTR_ERROR_INVALID_ARGS);
     }
 
     if (!(type == PNTR_IMAGE_TYPE_UNKNOWN || type == PNTR_IMAGE_TYPE_PNG)) {

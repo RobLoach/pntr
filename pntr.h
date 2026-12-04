@@ -5006,6 +5006,9 @@ PNTR_API pntr_image* pntr_image_from_pixelformat(const void* imageData, int widt
         case PNTR_PIXELFORMAT_ARGB8888:
         case PNTR_PIXELFORMAT_RGBA8888: {
             pntr_image* output = pntr_new_image(width, height);
+            if (output == NULL) {
+                return NULL;
+            }
 
             pntr_color* source = (pntr_color*)imageData;
             for (size_t i = 0; i < (size_t)width * (size_t)height; i++) {
