@@ -101,6 +101,7 @@
  * | `ascii [columns]` | Print the image as ASCII art, before the reply. |
  * | `assert image <file> [tolerance] [diff]` | Fail if the image doesn't match the file, optionally saving a diff. |
  * | `assert pixel <x> <y> <color> [tolerance]` | Fail if the pixel isn't the color. |
+ * | `size <width> <height> [color]` | Resize the canvas, keeping the image at the top left, and filling any new space with the color. Defaults to blank. |
  * | `get size` | Reply with the image's width and height. |
  * | `assert size <width> <height>` | Fail if the image isn't the size. |
  *
@@ -1464,6 +1465,25 @@ static const char* _pntr_script_assert_pixel(pntr_script* script, int argc, char
     return NULL;
 }
 
+static const char* _pntr_script_resize(pntr_script* script, int argc, char** argv, const char* text) {
+    (void)text;
+    int width = pntr_script_int(script, argv[0], "width");
+    int height = pntr_script_int(script, argv[1], "height");
+    pntr_color fill = (argc > 2) ? pntr_script_color(script, argv[2], "color") : PNTR_BLANK;
+    if (pntr_script_get_error(script) != NULL) {
+        return NULL;
+    }
+    if (width <= 0 || height <= 0) {
+        return "width and height must be positive";
+    }
+
+    // The canvas is resized in place, so the image stays the same pointer.
+    if (!pntr_image_resize_canvas(script->image, width, height, 0, 0, fill)) {
+        return pntr_script_error(script, "could not resize to %dx%d", width, height);
+    }
+    return NULL;
+}
+
 static const char* _pntr_script_size(pntr_script* script) {
     return pntr_script_format(script, "%d %d", script->image->width, script->image->height);
 }
@@ -1501,6 +1521,7 @@ PNTR_SCRIPT_API pntr_script* pntr_load_script(pntr_image* image) {
     pntr_script_add_command(script, "ascii [columns]", "Print the image as ASCII art.", _pntr_script_ascii);
     pntr_script_add_command(script, "assert image <file> [tolerance] [diff]", "Fail if the image doesn't match the file, optionally saving a diff.", _pntr_script_assert_image);
     pntr_script_add_command(script, "assert pixel <x> <y> <color> [tolerance]", "Fail if the pixel isn't the color.", _pntr_script_assert_pixel);
+    pntr_script_add_command(script, "size <width> <height> [color]", "Resize the canvas, keeping the image at the top left, and filling any new space with the color.", _pntr_script_resize);
     pntr_script_add_value(script, "size", "assert size <width> <height>", "The image's width and height.", _pntr_script_size);
 
     return script;

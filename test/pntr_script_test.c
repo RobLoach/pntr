@@ -158,6 +158,37 @@ MODULE(pntr_script, {
         test_unload(script);
     });
 
+    IT("size", {
+        pntr_script* script = test_script();
+        pntr_image* image = script->image;
+        EQUALS(pntr_script_run(script,
+            "pixel 0 0 red\n"
+            "size 40 20\n"
+            "assert size 40 20\n"
+            "assert pixel 0 0 #e62937\n"
+            "assert pixel 39 19 #00000000\n"
+            "size 50 30 white\n"
+            "assert pixel 49 29 white\n"
+            "size 8 4\n"
+            "get size\n"), true);
+
+        // The image is resized in place, keeping the pixels at the top left.
+        EQUALS(script->image, image);
+        EQUALS(image->width, 8);
+        EQUALS(image->height, 4);
+        EQUALS(pntr_image_get_color(image, 0, 0).value, PNTR_RED.value);
+
+        output[0] = '\0';
+        EQUALS(pntr_script_run(script, "size 0 10\nsize 10\nsize 10 x\nsize 10 10 nocolor\n"), false);
+        STREQUALS(output,
+            "error: width and height must be positive\n"
+            "error: usage: size <width> <height> [color]\n"
+            "error: height must be a whole number, got \"x\"\n"
+            "error: color must be a color like red or #ff0000, got \"nocolor\"\n");
+        EQUALS(image->width, 8);
+        test_unload(script);
+    });
+
     IT("screenshot, assert image", {
         pntr_script* script = test_script();
         EQUALS(pntr_script_run(script,
