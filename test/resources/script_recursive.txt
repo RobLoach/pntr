@@ -1,0 +1,2 @@
+# Includes itself, to check that nesting stops.
+include script_recursive.txt

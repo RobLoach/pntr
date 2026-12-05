@@ -26,3 +26,15 @@ file(COPY ${examples_resources} DESTINATION "resources/")
 # Set up the test
 list(APPEND CMAKE_CTEST_ARGUMENTS "--output-on-failure")
 add_test(NAME pntr_test COMMAND pntr_test)
+
+# pntr_script_test
+add_executable(pntr_script_test pntr_script_test.c)
+target_link_libraries(pntr_script_test PUBLIC pntr)
+set_property(TARGET pntr_script_test PROPERTY C_STANDARD 99)
+set_property(TARGET pntr_script_test PROPERTY C_STANDARD_REQUIRED TRUE)
+if(MSVC)
+    target_compile_options(pntr_script_test PRIVATE /W4 /WX)
+else()
+    target_compile_options(pntr_script_test PRIVATE -Wall -Wextra -Wpedantic -Werror -Wconversion -Wsign-conversion)
+endif()
+add_test(NAME pntr_script_test COMMAND pntr_script_test)

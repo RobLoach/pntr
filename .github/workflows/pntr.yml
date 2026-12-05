@@ -71,6 +71,9 @@ jobs:
         clang -std=c99 -O2 -Wall -Wextra -Wpedantic -Werror -Wconversion -Wsign-conversion \
           -o pntr_test_clang pntr_test.c -lm
         ./pntr_test_clang
+        clang -std=c99 -O2 -Wall -Wextra -Wpedantic -Werror -Wconversion -Wsign-conversion \
+          -o pntr_script_test_clang pntr_script_test.c -lm
+        ./pntr_script_test_clang
 
     - name: Sanitizers
       # The most valuable step in this file. A Debug ctest run passes perfectly happily
@@ -89,6 +92,11 @@ jobs:
           -Wall -Wextra -Wpedantic -Werror -Wconversion -Wsign-conversion \
           -o pntr_test_sanitize pntr_test.c -lm
         ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 ./pntr_test_sanitize
+        gcc -std=c99 -g -O0 \
+          -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
+          -Wall -Wextra -Wpedantic -Werror -Wconversion -Wsign-conversion \
+          -o pntr_script_test_sanitize pntr_script_test.c -lm
+        ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 ./pntr_script_test_sanitize
 
     - name: Install Doxygen
       # graphviz is deliberately not installed: .Doxyfile sets HAVE_DOT = NO, so there is
