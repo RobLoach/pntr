@@ -1130,8 +1130,8 @@ extern "C" {
      * the next whole one would move the quarter turns themselves. A sixty fourth of a pixel
      * is about as far from either bound as it can be.
      *
-     * The built in PNTR_SINF and PNTR_COSF and the sine and cosine of math.h disagree by
-     * more than this at some angles, which shows up as the two placing a draw a pixel apart
+     * The built in PNTR_SINF and PNTR_COSF and the sine and cosine of math.h disagree in
+     * their last few digits, which can show up as the two placing a draw a pixel apart
      * from one another rather than as either of them jumping as it spins. What this buys is
      * that each of them is continuous on its own, so the same guarantee holds whichever one
      * a build uses.
@@ -1175,6 +1175,24 @@ extern "C" {
             }
             return x;
         }
+
+        /**
+         * @internal
+         *
+         * The sine of an angle from -pi/2 to pi/2, from a minimax polynomial.
+         *
+         * @see PNTR_SINF
+         * @see PNTR_COSF
+         */
+        static float _pntr_sinf_poly(float x) {
+            static const float a1 = +9.99999977e-1f;
+            static const float a3 = -1.66666476e-1f;
+            static const float a5 = +8.33289982e-3f;
+            static const float a7 = -1.98008978e-4f;
+            static const float a9 = +2.59048850e-6f;
+            float x2 = x * x;
+            return x * (a1 + x2*(a3 + x2*(a5 + x2*(a7 + x2*a9))));
+        }
     #endif
     #ifndef PNTR_SINF
         /**
@@ -1183,24 +1201,14 @@ extern "C" {
          * @see PNTR_SINF
          */
         static float _pntr_sinf(float x) {
-            static const float a0 = +1.91059300966915117e-31f;
-            static const float a1 = +1.00086760103908896f;
-            static const float a2 = -1.21276126894734565e-2f;
-            static const float a3 = -1.38078780785773762e-1f;
-            static const float a4 = -2.67353392911981221e-2f;
-            static const float a5 = +2.08026600266304389e-2f;
-            static const float a6 = -3.03996055049204407e-3f;
-            static const float a7 = +1.38235642404333740e-4f;
-            float sign = 1.0f;
             x = _pntr_normalize_anglef(x);
-            if (x < 0.0f) {
-                sign = -1.0f;
-                x = -x;
-            }
             if (x > PNTR_PI / 2.0f) {
                 x = PNTR_PI - x;
             }
-            return sign * (a0 + x*(a1 + x*(a2 + x*(a3 + x*(a4 + x*(a5 + x*(a6 + x*a7)))))));
+            else if (x < -PNTR_PI / 2.0f) {
+                x = -PNTR_PI - x;
+            }
+            return _pntr_sinf_poly(x);
         }
 
         /**
@@ -1211,7 +1219,6 @@ extern "C" {
          * @return The sine of the given value.
          *
          * @see https://en.cppreference.com/w/c/numeric/math/sin
-         * @see https://github.com/Immediate-Mode-UI/Nuklear/blob/master/nuklear.h
          */
         #define PNTR_SINF(value) _pntr_sinf(value)
     #endif  // PNTR_SINF
@@ -1223,25 +1230,11 @@ extern "C" {
          * @see PNTR_COSF
          */
         static float _pntr_cosf(float x) {
-            static const float a0 = 9.9995999154986614e-1f;
-            static const float a1 = 1.2548995793001028e-3f;
-            static const float a2 = -5.0648546280678015e-1f;
-            static const float a3 = 1.2942246466519995e-2f;
-            static const float a4 = 2.8668384702547972e-2f;
-            static const float a5 = 7.3726485210586547e-3f;
-            static const float a6 = -3.8510875386947414e-3f;
-            static const float a7 = 4.7196604604366623e-4f;
-            static const float a8 = -1.8776444013090451e-5f;
-            float sign = 1.0f;
             x = _pntr_normalize_anglef(x);
             if (x < 0.0f) {
                 x = -x;
             }
-            if (x > PNTR_PI / 2.0f) {
-                x = PNTR_PI - x;
-                sign = -1.0f;
-            }
-            return sign * (a0 + x*(a1 + x*(a2 + x*(a3 + x*(a4 + x*(a5 + x*(a6 + x*(a7 + x*a8))))))));
+            return _pntr_sinf_poly(PNTR_PI / 2.0f - x);
         }
 
         /**
@@ -1252,7 +1245,6 @@ extern "C" {
          * @return The cosine of the given value.
          *
          * @see https://en.cppreference.com/w/c/numeric/math/cos
-         * @see https://github.com/Immediate-Mode-UI/Nuklear/blob/master/nuklear.h
          */
         #define PNTR_COSF(value) _pntr_cosf(value)
     #endif  // PNTR_COSF
@@ -1872,8 +1864,7 @@ static int _pntr_add_clamped(int a, int b) {
  * @details The nearest pixel is used when it's inside the disc of the same radius, which is
  * what pntr_draw_rectangle_rounded_fill() fills, so an outline never pokes out of its fill.
  * Otherwise the nearest pixel that is inside it is used. Truncating instead pulled every
- * point towards the center, and with the approximated sine and cosine, an arc with a radius
- * of 4 reached only 3 pixels out.
+ * point towards the center, so an arc fell a pixel short of its radius at most angles.
  *
  * @param radius The radius of the arc. Must be zero or more.
  * @param angle The angle of the point, in radians.
@@ -1889,9 +1880,9 @@ static void _pntr_arc_point(float radius, float angle, int* offsetX, int* offset
     float cosine = PNTR_COSF(angle);
     float sine = PNTR_SINF(angle);
 
-    // The approximated sine and cosine can land a little outside the unit circle, which put
-    // even a truncated point outside the disc from a radius of 25. One step of Newton's method
-    // for the inverse square root of the squared length brings them back to just inside it.
+    // Rounding can leave the sine and cosine a little outside the unit circle. One step of
+    // Newton's method for the inverse square root of the squared length brings them back to
+    // just inside it, so the nearest pixel starts within a step of the disc.
     float lengthSquared = cosine * cosine + sine * sine;
     if (lengthSquared > 1.0f) {
         float scale = (3.0f - lengthSquared) * 0.5f;
@@ -4190,7 +4181,8 @@ static int _pntr_arc_segments(float radius, float startAngle, float endAngle, in
  * The sweep is half-open. `segments` points are sampled, starting at `startAngle` and
  * stepping by `(endAngle - startAngle) / segments`, so `endAngle` itself is the end of
  * the sweep rather than the last point sampled. That is what lets a full `0` to `360`
- * sweep close without painting the same point at both ends.
+ * sweep close without painting the same point at both ends. A full sweep from `0` is
+ * mirror symmetric across the X axis, and across the Y axis too for an even count.
  *
  * A `segments` of zero or less picks a count, capped at PNTR_MAX_ARC_SEGMENTS. A radius
  * of zero or less paints the center as a single point.
@@ -4221,12 +4213,42 @@ PNTR_API void pntr_draw_arc(pntr_image* dst, int centerX, int centerY, float rad
     // Calculate how much distance between each segment
     float stepAngle = (endAngleRad - startAngleRad) / (float)(segments);
 
+    // A full turn from 0 is mirrored across the X axis, since point i and point segments - i
+    // sit at opposite angles. With an even count it's also mirrored across the Y axis, since
+    // point i and point segments / 2 - i add up to half a turn. So only the first half of the
+    // points are found, or the first quarter for an even count, and the rest are mirrored
+    // from them, which is exact for a whole pixel offset. A point on an axis is its own
+    // mirror there, so it's drawn once.
+    int last = segments - 1;
+    bool mirror = startAngle == 0.0f && PNTR_FABSF(endAngle) == 360.0f;
+    bool even = (segments % 2) == 0;
+    if (mirror) {
+        last = even ? segments / 4 : segments / 2;
+    }
+
     // Draw each line segment
-    for (int i = 0; i < segments; i++) {
+    for (int i = 0; i <= last; i++) {
         endAngleRad = startAngleRad + (float)i * stepAngle;
         int offsetX, offsetY;
         _pntr_arc_point(radius, endAngleRad, &offsetX, &offsetY);
-        pntr_draw_point(dst, _pntr_add_clamped(centerX, offsetX), _pntr_add_clamped(centerY, offsetY), color);
+        int x = _pntr_add_clamped(centerX, offsetX);
+        int y = _pntr_add_clamped(centerY, offsetY);
+        pntr_draw_point(dst, x, y, color);
+        if (!mirror) {
+            continue;
+        }
+
+        int flippedX = _pntr_add_clamped(centerX, -offsetX);
+        int flippedY = _pntr_add_clamped(centerY, -offsetY);
+        if (i != 0) {
+            pntr_draw_point(dst, x, flippedY, color);
+        }
+        if (even && i * 4 != segments) {
+            pntr_draw_point(dst, flippedX, y, color);
+            if (i != 0) {
+                pntr_draw_point(dst, flippedX, flippedY, color);
+            }
+        }
     }
 }
 
@@ -4515,12 +4537,21 @@ PNTR_API void pntr_draw_rectangle_thick_rounded(pntr_image* dst, int x, int y, i
         return;
     }
     for (int i = 0; i < thickness; i++) {
+        // Each ring is two pixels narrower and shorter than the one before it, so once one
+        // has nothing left, neither does any after it. Stopping there keeps a huge thickness
+        // quick, and keeps `i * 2` from overflowing.
+        if (width - i <= i || height - i <= i) {
+            break;
+        }
+
+        // Clamped and compared rather than subtracted, so a coordinate or radius near the
+        // end of the int range can't overflow.
         pntr_draw_rectangle_rounded(dst,
-            x + i, y + i, width - i * 2, height - i * 2,
-            topLeftRadius - i > 0 ? topLeftRadius - i : 0,
-            topRightRadius - i > 0 ? topRightRadius - i : 0,
-            bottomLeftRadius - i > 0 ? bottomLeftRadius - i : 0,
-            bottomRightRadius - i > 0 ? bottomRightRadius - i : 0,
+            _pntr_add_clamped(x, i), _pntr_add_clamped(y, i), width - i * 2, height - i * 2,
+            topLeftRadius > i ? topLeftRadius - i : 0,
+            topRightRadius > i ? topRightRadius - i : 0,
+            bottomLeftRadius > i ? bottomLeftRadius - i : 0,
+            bottomRightRadius > i ? bottomRightRadius - i : 0,
             color);
     }
 }

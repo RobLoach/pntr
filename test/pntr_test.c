@@ -3605,6 +3605,15 @@ MODULE(pntr, {
                 EQUALS(pntr_test_painted_count(circle), 20 * 20);
 
                 pntr_unload_image(circle);
+
+                // Its rings shrink to nothing long before the thickness runs out.
+                pntr_image* rounded = pntr_test_canvas(20, 20);
+                NEQUALS(rounded, NULL);
+
+                pntr_draw_rectangle_thick_rounded(rounded, 0, 0, 20, 20, 0, 0, 0, 0, thicknesses[i], PNTR_RED);
+                EQUALS(pntr_test_painted_count(rounded), 20 * 20);
+
+                pntr_unload_image(rounded);
             }
         });
 
@@ -3898,6 +3907,7 @@ MODULE(pntr, {
             pntr_draw_line_vertical(image, 5, far, 10, PNTR_RED);
             pntr_draw_line_horizontal_thick(image, far, 5, 10, 3, PNTR_RED);
             pntr_draw_line_vertical_thick(image, 5, far, 10, 3, PNTR_RED);
+            pntr_draw_rectangle_thick_rounded(image, far, far, 10, 10, 2, 2, 2, 2, 3, PNTR_RED);
             pntr_draw_arc(image, far, 10, 5.0f, 0.0f, 360.0f, 32, PNTR_RED);
             pntr_draw_arc_thick(image, far, 10, 5.0f, 0.0f, 360.0f, 32, 3, PNTR_RED);
             pntr_draw_arc_fill(image, far, 10, 5.0f, 0.0f, 360.0f, 32, PNTR_RED);
@@ -3907,6 +3917,7 @@ MODULE(pntr, {
             // other end of the range.
             pntr_draw_line_horizontal_thick(image, 5, INT_MIN + 1, 10, 4, PNTR_RED);
             pntr_draw_line_vertical_thick(image, INT_MIN + 1, 5, 10, 4, PNTR_RED);
+            pntr_draw_rectangle_thick_rounded(image, far, 0, 10, 10, INT_MIN, INT_MIN, INT_MIN, INT_MIN, 3, PNTR_RED);
 
             // An arc's points reach out from its center in every direction, and a huge
             // radius reaches out of the int range from anywhere.
@@ -5160,10 +5171,86 @@ MODULE(pntr, {
             pntr_unload_image(arc);
         });
 
+        IT("pntr_draw_arc() mirrors a full circle", {
+            // A full turn from 0 finds the first quarter's points and mirrors the rest. The
+            // translucent color shows a mirrored point drawn twice, or not at all. Without
+            // blending, a translucent color isn't drawn, so opaque stands in for it there.
+            pntr_color color = pntr_alphablend() ? pntr_new_color(255, 0, 0, 100) : PNTR_RED;
+            int counts[4] = {0, 6, 7, 64};
+            for (int radius = 1; radius <= 100; radius++) {
+                for (int count = 0; count < 4; count++) {
+                    int center = radius + 2;
+                    int size = center * 2 + 1;
+                    pntr_image* image = pntr_test_canvas(size, size);
+                    NEQUALS(image, NULL);
+                    pntr_draw_arc(image, center, center, (float)radius, 0.0f, 360.0f, counts[count], color);
+
+                    int segments = _pntr_arc_segments((float)radius, 0.0f, 360.0f, counts[count]);
+                    bool even = (segments % 2) == 0;
+                    int asymmetric = 0;
+                    int outside = 0;
+                    for (int y = 0; y < size; y++) {
+                        for (int x = 0; x < size; x++) {
+                            pntr_color pixel = pntr_image_get_color(image, x, y);
+                            if (pixel.value != pntr_image_get_color(image, x, size - 1 - y).value) {
+                                asymmetric++;
+                            }
+                            if (even && pixel.value != pntr_image_get_color(image, size - 1 - x, y).value) {
+                                asymmetric++;
+                            }
+                            if (pntr_test_painted(image, x, y) && (x - center) * (x - center) + (y - center) * (y - center) > radius * radius) {
+                                outside++;
+                            }
+                        }
+                    }
+                    EQUALS(asymmetric, 0);
+                    EQUALS(outside, 0);
+
+                    // The first quarter is where each point lands on its own.
+                    float stepAngle = (360.0f * PNTR_PI / 180.0f) / (float)segments;
+                    for (int i = 0; i <= segments / 4; i++) {
+                        int offsetX, offsetY;
+                        _pntr_arc_point((float)radius, (float)i * stepAngle, &offsetX, &offsetY);
+                        EQUALS(pntr_test_painted(image, center + offsetX, center + offsetY), true);
+                    }
+
+                    pntr_unload_image(image);
+                }
+            }
+
+            // Far enough out that no two points share a pixel, each one is drawn exactly once,
+            // including the ones on the axes, which are their own mirrors.
+            pntr_image* once = pntr_test_canvas(1, 1);
+            NEQUALS(once, NULL);
+            pntr_draw_point(once, 0, 0, color);
+            pntr_color single = pntr_image_get_color(once, 0, 0);
+            pntr_unload_image(once);
+            int spaced[6] = {1, 4, 6, 7, 8, 64};
+            for (int count = 0; count < 6; count++) {
+                pntr_image* image = pntr_test_canvas(220, 220);
+                NEQUALS(image, NULL);
+                pntr_draw_arc(image, 110, 110, 100.0f, 0.0f, 360.0f, spaced[count], color);
+                int painted = 0;
+                int twice = 0;
+                for (int y = 0; y < 220; y++) {
+                    for (int x = 0; x < 220; x++) {
+                        if (pntr_test_painted(image, x, y)) {
+                            painted++;
+                            if (pntr_image_get_color(image, x, y).value != single.value) {
+                                twice++;
+                            }
+                        }
+                    }
+                }
+                EQUALS(painted, spaced[count]);
+                EQUALS(twice, 0);
+                pntr_unload_image(image);
+            }
+        });
+
         IT("pntr_draw_rectangle_rounded() never pokes out of pntr_draw_rectangle_rounded_fill()", {
-            // The approximated sine and cosine land a little outside the unit circle, which put
-            // arc points outside the disc from a radius of 25, and outlines past their fill
-            // from 38.
+            // Rounding an arc point to the nearest pixel can land it outside the disc, which
+            // would put an outline past its fill.
             for (int radius = 1; radius <= 100; radius++) {
                 int size = radius * 2 + 10;
                 pntr_image* outline = pntr_test_canvas(size, size);
@@ -5185,6 +5272,33 @@ MODULE(pntr, {
 
                 pntr_unload_image(outline);
                 pntr_unload_image(fill);
+            }
+        });
+
+        IT("pntr_draw_rectangle_rounded() draws mirror image corners", {
+            // The corners are found once and mirrored into the others, rather than each
+            // sweeping its own quarter turn. Turning them instead of mirroring them drew a
+            // lopsided outline at a radius of 57, so every radius is checked, with a
+            // rectangle taller than it is wide so the two mirrors differ.
+            for (int radius = 1; radius <= 100; radius++) {
+                int width = radius * 2 + 10;
+                int height = radius * 2 + 17;
+                pntr_image* image = pntr_test_canvas(width, height);
+                NEQUALS(image, NULL);
+                pntr_draw_rectangle_rounded(image, 0, 0, width, height, radius, radius, radius, radius, PNTR_RED);
+
+                int lopsided = 0;
+                for (int y = 0; y < height; y++) {
+                    for (int x = 0; x < width; x++) {
+                        bool painted = pntr_test_painted(image, x, y);
+                        if (painted != pntr_test_painted(image, width - 1 - x, y) || painted != pntr_test_painted(image, x, height - 1 - y)) {
+                            lopsided++;
+                        }
+                    }
+                }
+                EQUALS(lopsided, 0);
+
+                pntr_unload_image(image);
             }
         });
 
