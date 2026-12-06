@@ -1875,7 +1875,7 @@ static int _pntr_add_clamped(int a, int b) {
  * point towards the center, and with the approximated sine and cosine, an arc with a radius
  * of 4 reached only 3 pixels out.
  *
- * @param radius The radius of the arc. Must be more than zero.
+ * @param radius The radius of the arc. Must be zero or more.
  * @param angle The angle of the point, in radians.
  * @param offsetX Where to put the horizontal offset from the center.
  * @param offsetY Where to put the vertical offset from the center.
@@ -1907,47 +1907,27 @@ static void _pntr_arc_point(float radius, float angle, int* offsetX, int* offset
     float fraction = radius - (float)whole;
     int64_t limit = whole * whole + (int64_t)(fraction * (2.0f * (float)whole + fraction));
 
-    // The nearest pixel, which is most often inside the disc.
-    int nearX = (x >= 0.0f) ? (int)(x + 0.5f) : -(int)(-x + 0.5f);
-    int nearY = (y >= 0.0f) ? (int)(y + 0.5f) : -(int)(-y + 0.5f);
-    *offsetX = nearX;
-    *offsetY = nearY;
-    if ((int64_t)nearX * nearX + (int64_t)nearY * nearY <= limit) {
-        return;
-    }
-
-    // Otherwise the nearest of the pixels rounded in on one axis or both. The truncated point
-    // is inside the disc, short of float rounding on a huge radius, so it's the fallback.
-    int innerX = (int)x;
-    int innerY = (int)y;
-    int candidates[3][2] = {{nearX, innerY}, {innerX, nearY}, {innerX, innerY}};
-    float best = -1.0f;
-    for (int i = 0; i < 3; i++) {
-        int cx = candidates[i][0];
-        int cy = candidates[i][1];
-        if ((int64_t)cx * cx + (int64_t)cy * cy > limit) {
-            continue;
+    // Start at the nearest pixel, and step it in until it's inside the disc. A step that
+    // lands inside wins over one that doesn't. Otherwise the step is on whichever axis
+    // rounding pushed furthest out, which is the nearer of the two.
+    int pointX = (x >= 0.0f) ? (int)(x + 0.5f) : -(int)(-x + 0.5f);
+    int pointY = (y >= 0.0f) ? (int)(y + 0.5f) : -(int)(-y + 0.5f);
+    while ((int64_t)pointX * pointX + (int64_t)pointY * pointY > limit) {
+        int inX = pointX + ((pointX > 0) ? -1 : 1);
+        int inY = pointY + ((pointY > 0) ? -1 : 1);
+        bool xFits = (int64_t)inX * inX + (int64_t)pointY * pointY <= limit;
+        bool yFits = (int64_t)pointX * pointX + (int64_t)inY * inY <= limit;
+        bool stepX = (xFits != yFits) ? xFits : PNTR_FABSF((float)pointX) - PNTR_FABSF(x) > PNTR_FABSF((float)pointY) - PNTR_FABSF(y);
+        if (stepX) {
+            pointX = inX;
         }
-        float distance = ((float)cx - x) * ((float)cx - x) + ((float)cy - y) * ((float)cy - y);
-        if (best < 0.0f || distance < best) {
-            best = distance;
-            *offsetX = cx;
-            *offsetY = cy;
+        else {
+            pointY = inY;
         }
     }
 
-    // From a radius in the tens of thousands, float rounding can leave even the truncated
-    // point a pixel or so out, so step it in until it's inside.
-    if (best < 0.0f) {
-        while ((int64_t)*offsetX * *offsetX + (int64_t)*offsetY * *offsetY > limit) {
-            if ((*offsetX < 0 ? -*offsetX : *offsetX) > (*offsetY < 0 ? -*offsetY : *offsetY)) {
-                *offsetX += (*offsetX > 0) ? -1 : 1;
-            }
-            else {
-                *offsetY += (*offsetY > 0) ? -1 : 1;
-            }
-        }
-    }
+    *offsetX = pointX;
+    *offsetY = pointY;
 }
 
 /**
@@ -4484,14 +4464,11 @@ PNTR_API void pntr_draw_rectangle_rounded(pntr_image* dst, int x, int y, int wid
         }
 
         // A corner without a radius is the single pixel where its edges meet.
-        int segments = (radius > 0) ? radius * 2 : 1;
+        int segments = PNTR_MAX(radius * 2, 1);
         float stepAngle = (PNTR_PI / 2.0f) / (float)segments;
         for (int i = 0; i <= segments; i++) {
-            int offsetX = 0;
-            int offsetY = 0;
-            if (radius > 0) {
-                _pntr_arc_point((float)radius, (float)i * stepAngle, &offsetX, &offsetY);
-            }
+            int offsetX, offsetY;
+            _pntr_arc_point((float)radius, (float)i * stepAngle, &offsetX, &offsetY);
 
             for (int other = corner; other < 4; other++) {
                 bool backwards = (other % 2) == 1;
