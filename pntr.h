@@ -1853,49 +1853,6 @@ PNTR_API void pntr_blend_color(pntr_color* dst, pntr_color src) {
  *
  * @internal
  */
-/**
- * Finds the pixel for a point on an arc, as an offset from the arc's center.
- *
- * The nearest pixel is used when it's inside the disc of the same radius, which is what
- * pntr_draw_rectangle_rounded_fill() fills, so an outline never pokes out of its fill.
- * Otherwise the nearest pixel that is inside it is used. Truncating instead pulled every
- * point towards the center, and with the approximated sine and cosine, an arc with a radius
- * of 4 reached only 3 pixels out.
- *
- * @internal
- */
-static void _pntr_arc_point(float radius, float angle, int* offsetX, int* offsetY) {
-    // Clamped, so a huge radius can't overflow the casts below. It's off the image either way.
-    float x = radius * PNTR_COSF(angle);
-    float y = radius * PNTR_SINF(angle);
-    x = PNTR_MAX(PNTR_MIN(x, 1.0e9f), -1.0e9f);
-    y = PNTR_MAX(PNTR_MIN(y, 1.0e9f), -1.0e9f);
-    int nearX = (x >= 0.0f) ? (int)(x + 0.5f) : -(int)(-x + 0.5f);
-    int nearY = (y >= 0.0f) ? (int)(y + 0.5f) : -(int)(-y + 0.5f);
-    int innerX = (int)x;
-    int innerY = (int)y;
-
-    // The truncated point is always inside the disc, so it's the fallback.
-    int candidates[4][2] = {{nearX, nearY}, {nearX, innerY}, {innerX, nearY}, {innerX, innerY}};
-    float limit = radius * radius + 0.01f;
-    float best = -1.0f;
-    *offsetX = innerX;
-    *offsetY = innerY;
-    for (int i = 0; i < 4; i++) {
-        float cx = (float)candidates[i][0];
-        float cy = (float)candidates[i][1];
-        if (cx * cx + cy * cy > limit) {
-            continue;
-        }
-        float distance = (cx - x) * (cx - x) + (cy - y) * (cy - y);
-        if (best < 0.0f || distance < best) {
-            best = distance;
-            *offsetX = candidates[i][0];
-            *offsetY = candidates[i][1];
-        }
-    }
-}
-
 static int _pntr_add_clamped(int a, int b) {
     int64_t sum = (int64_t)a + (int64_t)b;
 
@@ -1907,6 +1864,90 @@ static int _pntr_add_clamped(int a, int b) {
     }
 
     return (int)sum;
+}
+
+/**
+ * Finds the pixel for a point on an arc, as an offset from the arc's center.
+ *
+ * @details The nearest pixel is used when it's inside the disc of the same radius, which is
+ * what pntr_draw_rectangle_rounded_fill() fills, so an outline never pokes out of its fill.
+ * Otherwise the nearest pixel that is inside it is used. Truncating instead pulled every
+ * point towards the center, and with the approximated sine and cosine, an arc with a radius
+ * of 4 reached only 3 pixels out.
+ *
+ * @param radius The radius of the arc. Must be more than zero.
+ * @param angle The angle of the point, in radians.
+ * @param offsetX Where to put the horizontal offset from the center.
+ * @param offsetY Where to put the vertical offset from the center.
+ *
+ * @internal
+ */
+static void _pntr_arc_point(float radius, float angle, int* offsetX, int* offsetY) {
+    // Clamped, so a huge radius can't overflow the casts and squares below. It's off the
+    // image either way.
+    radius = PNTR_MIN(radius, 1.0e9f);
+    float cosine = PNTR_COSF(angle);
+    float sine = PNTR_SINF(angle);
+
+    // The approximated sine and cosine can land a little outside the unit circle, which put
+    // even a truncated point outside the disc from a radius of 25. One step of Newton's method
+    // for the inverse square root of the squared length brings them back to just inside it.
+    float lengthSquared = cosine * cosine + sine * sine;
+    if (lengthSquared > 1.0f) {
+        float scale = (3.0f - lengthSquared) * 0.5f;
+        cosine *= scale;
+        sine *= scale;
+    }
+    float x = radius * cosine;
+    float y = radius * sine;
+
+    // The largest squared distance inside the disc, in whole numbers, so that it's exact for a
+    // whole radius.
+    int64_t whole = (int64_t)radius;
+    float fraction = radius - (float)whole;
+    int64_t limit = whole * whole + (int64_t)(fraction * (2.0f * (float)whole + fraction));
+
+    // The nearest pixel, which is most often inside the disc.
+    int nearX = (x >= 0.0f) ? (int)(x + 0.5f) : -(int)(-x + 0.5f);
+    int nearY = (y >= 0.0f) ? (int)(y + 0.5f) : -(int)(-y + 0.5f);
+    *offsetX = nearX;
+    *offsetY = nearY;
+    if ((int64_t)nearX * nearX + (int64_t)nearY * nearY <= limit) {
+        return;
+    }
+
+    // Otherwise the nearest of the pixels rounded in on one axis or both. The truncated point
+    // is inside the disc, short of float rounding on a huge radius, so it's the fallback.
+    int innerX = (int)x;
+    int innerY = (int)y;
+    int candidates[3][2] = {{nearX, innerY}, {innerX, nearY}, {innerX, innerY}};
+    float best = -1.0f;
+    for (int i = 0; i < 3; i++) {
+        int cx = candidates[i][0];
+        int cy = candidates[i][1];
+        if ((int64_t)cx * cx + (int64_t)cy * cy > limit) {
+            continue;
+        }
+        float distance = ((float)cx - x) * ((float)cx - x) + ((float)cy - y) * ((float)cy - y);
+        if (best < 0.0f || distance < best) {
+            best = distance;
+            *offsetX = cx;
+            *offsetY = cy;
+        }
+    }
+
+    // From a radius in the tens of thousands, float rounding can leave even the truncated
+    // point a pixel or so out, so step it in until it's inside.
+    if (best < 0.0f) {
+        while ((int64_t)*offsetX * *offsetX + (int64_t)*offsetY * *offsetY > limit) {
+            if ((*offsetX < 0 ? -*offsetX : *offsetX) > (*offsetY < 0 ? -*offsetY : *offsetY)) {
+                *offsetX += (*offsetX > 0) ? -1 : 1;
+            }
+            else {
+                *offsetY += (*offsetY > 0) ? -1 : 1;
+            }
+        }
+    }
 }
 
 /**

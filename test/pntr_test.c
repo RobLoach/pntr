@@ -5143,6 +5143,34 @@ MODULE(pntr, {
             pntr_unload_image(arc);
         });
 
+        IT("pntr_draw_rectangle_rounded() never pokes out of pntr_draw_rectangle_rounded_fill()", {
+            // The approximated sine and cosine land a little outside the unit circle, which put
+            // arc points outside the disc from a radius of 25, and outlines past their fill
+            // from 38.
+            for (int radius = 1; radius <= 100; radius++) {
+                int size = radius * 2 + 10;
+                pntr_image* outline = pntr_test_canvas(size, size);
+                pntr_image* fill = pntr_test_canvas(size, size);
+                NEQUALS(outline, NULL);
+                NEQUALS(fill, NULL);
+                pntr_draw_rectangle_rounded(outline, 0, 0, size, size, radius, radius, radius, radius, PNTR_RED);
+                pntr_draw_rectangle_rounded_fill(fill, 0, 0, size, size, radius, PNTR_RED);
+
+                int outside = 0;
+                for (int y = 0; y < size; y++) {
+                    for (int x = 0; x < size; x++) {
+                        if (pntr_test_painted(outline, x, y) && !pntr_test_painted(fill, x, y)) {
+                            outside++;
+                        }
+                    }
+                }
+                EQUALS(outside, 0);
+
+                pntr_unload_image(outline);
+                pntr_unload_image(fill);
+            }
+        });
+
         IT("pntr_draw_arc_thick() closes a full circle", {
             pntr_image* image = pntr_test_canvas(60, 60);
             NEQUALS(image, NULL);
