@@ -4190,7 +4190,8 @@ static int _pntr_arc_segments(float radius, float startAngle, float endAngle, in
  * The sweep is half-open. `segments` points are sampled, starting at `startAngle` and
  * stepping by `(endAngle - startAngle) / segments`, so `endAngle` itself is the end of
  * the sweep rather than the last point sampled. That is what lets a full `0` to `360`
- * sweep close without painting the same point at both ends.
+ * sweep close without painting the same point at both ends. A full sweep from `0` is
+ * mirror symmetric across the X axis, and across the Y axis too for an even count.
  *
  * A `segments` of zero or less picks a count, capped at PNTR_MAX_ARC_SEGMENTS. A radius
  * of zero or less paints the center as a single point.
@@ -4221,12 +4222,42 @@ PNTR_API void pntr_draw_arc(pntr_image* dst, int centerX, int centerY, float rad
     // Calculate how much distance between each segment
     float stepAngle = (endAngleRad - startAngleRad) / (float)(segments);
 
+    // A full turn from 0 is mirrored across the X axis, since point i and point segments - i
+    // sit at opposite angles. With an even count it's also mirrored across the Y axis, since
+    // point i and point segments / 2 - i add up to half a turn. So only the first half of the
+    // points are found, or the first quarter for an even count, and the rest are mirrored
+    // from them, which is exact for a whole pixel offset. A point on an axis is its own
+    // mirror there, so it's drawn once.
+    int last = segments - 1;
+    bool mirror = startAngle == 0.0f && PNTR_FABSF(endAngle) == 360.0f;
+    bool even = (segments % 2) == 0;
+    if (mirror) {
+        last = even ? segments / 4 : segments / 2;
+    }
+
     // Draw each line segment
-    for (int i = 0; i < segments; i++) {
+    for (int i = 0; i <= last; i++) {
         endAngleRad = startAngleRad + (float)i * stepAngle;
         int offsetX, offsetY;
         _pntr_arc_point(radius, endAngleRad, &offsetX, &offsetY);
-        pntr_draw_point(dst, _pntr_add_clamped(centerX, offsetX), _pntr_add_clamped(centerY, offsetY), color);
+        int x = _pntr_add_clamped(centerX, offsetX);
+        int y = _pntr_add_clamped(centerY, offsetY);
+        pntr_draw_point(dst, x, y, color);
+        if (!mirror) {
+            continue;
+        }
+
+        int flippedX = _pntr_add_clamped(centerX, -offsetX);
+        int flippedY = _pntr_add_clamped(centerY, -offsetY);
+        if (i != 0) {
+            pntr_draw_point(dst, x, flippedY, color);
+        }
+        if (even && i * 4 != segments) {
+            pntr_draw_point(dst, flippedX, y, color);
+            if (i != 0) {
+                pntr_draw_point(dst, flippedX, flippedY, color);
+            }
+        }
     }
 }
 

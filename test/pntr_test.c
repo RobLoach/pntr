@@ -5150,6 +5150,82 @@ MODULE(pntr, {
             pntr_unload_image(arc);
         });
 
+        IT("pntr_draw_arc() mirrors a full circle", {
+            // A full turn from 0 finds the first quarter's points and mirrors the rest. The
+            // translucent color shows a mirrored point drawn twice, or not at all.
+            pntr_color color = pntr_new_color(255, 0, 0, 100);
+            int counts[4] = {0, 6, 7, 64};
+            for (int radius = 1; radius <= 100; radius++) {
+                for (int count = 0; count < 4; count++) {
+                    int center = radius + 2;
+                    int size = center * 2 + 1;
+                    pntr_image* image = pntr_test_canvas(size, size);
+                    NEQUALS(image, NULL);
+                    pntr_draw_arc(image, center, center, (float)radius, 0.0f, 360.0f, counts[count], color);
+
+                    int segments = _pntr_arc_segments((float)radius, 0.0f, 360.0f, counts[count]);
+                    bool even = (segments % 2) == 0;
+                    int asymmetric = 0;
+                    int outside = 0;
+                    for (int y = 0; y < size; y++) {
+                        for (int x = 0; x < size; x++) {
+                            pntr_color pixel = pntr_image_get_color(image, x, y);
+                            if (pixel.value != pntr_image_get_color(image, x, size - 1 - y).value) {
+                                asymmetric++;
+                            }
+                            if (even && pixel.value != pntr_image_get_color(image, size - 1 - x, y).value) {
+                                asymmetric++;
+                            }
+                            if (pntr_test_painted(image, x, y) && (x - center) * (x - center) + (y - center) * (y - center) > radius * radius) {
+                                outside++;
+                            }
+                        }
+                    }
+                    EQUALS(asymmetric, 0);
+                    EQUALS(outside, 0);
+
+                    // The first quarter is where each point lands on its own.
+                    float stepAngle = (360.0f * PNTR_PI / 180.0f) / (float)segments;
+                    for (int i = 0; i <= segments / 4; i++) {
+                        int offsetX, offsetY;
+                        _pntr_arc_point((float)radius, (float)i * stepAngle, &offsetX, &offsetY);
+                        EQUALS(pntr_test_painted(image, center + offsetX, center + offsetY), true);
+                    }
+
+                    pntr_unload_image(image);
+                }
+            }
+
+            // Far enough out that no two points share a pixel, each one is drawn exactly once,
+            // including the ones on the axes, which are their own mirrors.
+            pntr_image* once = pntr_test_canvas(1, 1);
+            NEQUALS(once, NULL);
+            pntr_draw_point(once, 0, 0, color);
+            pntr_color single = pntr_image_get_color(once, 0, 0);
+            pntr_unload_image(once);
+            int spaced[6] = {1, 4, 6, 7, 8, 64};
+            for (int count = 0; count < 6; count++) {
+                pntr_image* image = pntr_test_canvas(220, 220);
+                NEQUALS(image, NULL);
+                pntr_draw_arc(image, 110, 110, 100.0f, 0.0f, 360.0f, spaced[count], color);
+                int painted = 0;
+                int twice = 0;
+                for (int y = 0; y < 220; y++) {
+                    for (int x = 0; x < 220; x++) {
+                        if (pntr_test_painted(image, x, y)) {
+                            painted++;
+                            if (pntr_image_get_color(image, x, y).value != single.value) {
+                                twice++;
+                            }
+                        }
+                    }
+                }
+                EQUALS(painted, spaced[count]);
+                EQUALS(twice, 0);
+                pntr_unload_image(image);
+            }
+        });
+
         IT("pntr_draw_rectangle_rounded() never pokes out of pntr_draw_rectangle_rounded_fill()", {
             // The approximated sine and cosine land a little outside the unit circle, which put
             // arc points outside the disc from a radius of 25, and outlines past their fill
