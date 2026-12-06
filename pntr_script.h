@@ -352,6 +352,24 @@ PNTR_SCRIPT_API pntr_script_command* pntr_script_get_command(pntr_script* script
 PNTR_SCRIPT_API bool pntr_script_run_line(pntr_script* script, const char* line);
 
 /**
+ * Runs a command without replying, and without counting as a failure, to check something.
+ *
+ * Useful for commands that wait for a check to pass, like `until` in pntr_app.
+ *
+ * @code
+ * if (pntr_script_check(script, "assert pixel 10 10 white") == NULL) {
+ *     // The pixel is white.
+ * }
+ * @endcode
+ *
+ * @param script The script to run the command on.
+ * @param line The command to run.
+ *
+ * @return NULL if the command succeeded, or the reason it failed, in the script's scratch space.
+ */
+PNTR_SCRIPT_API const char* pntr_script_check(pntr_script* script, const char* line);
+
+/**
  * Runs each line of the text, until the end or until the script stops.
  *
  * @param script The script to run the text on.
@@ -1112,6 +1130,32 @@ PNTR_SCRIPT_API bool pntr_script_run_line(pntr_script* script, const char* line)
     }
     pntr_script_output(script, output);
     return true;
+}
+
+PNTR_SCRIPT_API const char* pntr_script_check(pntr_script* script, const char* line) {
+    if (script == NULL || line == NULL) {
+        return "missing a command";
+    }
+
+    // Keep the error and reply of a command that's running this check.
+    bool hasError = script->hasError;
+    char error[PNTR_SCRIPT_LINE_LENGTH];
+    char reply[PNTR_SCRIPT_LINE_LENGTH];
+    memcpy(error, script->error, sizeof(error));
+    memcpy(reply, script->reply, sizeof(reply));
+
+    script->hasError = false;
+    script->error[0] = '\0';
+    script->reply[0] = '\0';
+    const char* result = _pntr_script_command(script, line + strspn(line, " \t"));
+    if (result != NULL) {
+        result = pntr_script_format(script, "%s", result);
+    }
+
+    script->hasError = hasError;
+    memcpy(script->error, error, sizeof(error));
+    memcpy(script->reply, reply, sizeof(reply));
+    return result;
 }
 
 PNTR_SCRIPT_API bool pntr_script_run(pntr_script* script, const char* text) {

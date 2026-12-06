@@ -392,6 +392,18 @@ MODULE(pntr_script, {
         test_unload(script);
     });
 
+    IT("pntr_script_check()", {
+        pntr_script* script = test_script();
+        EQUALS(pntr_script_check(script, "assert size 32 16"), NULL);
+        STREQUALS(pntr_script_check(script, "assert size 1 1"), "size is 32 16");
+        STREQUALS(pntr_script_check(script, "bogus"), "unknown command \"bogus\", see help");
+
+        // Nothing is output, and nothing counts as failed.
+        STREQUALS(output, "");
+        EQUALS(script->failed, false);
+        test_unload(script);
+    });
+
     IT("failFast, quit", {
         pntr_script* script = test_script();
         script->failFast = true;
