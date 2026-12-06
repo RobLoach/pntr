@@ -5189,6 +5189,33 @@ MODULE(pntr, {
             }
         });
 
+        IT("pntr_draw_rectangle_rounded() draws mirror image corners", {
+            // The corners are found once and mirrored into the others, rather than each
+            // sweeping its own quarter turn. Turning them instead of mirroring them drew a
+            // lopsided outline at a radius of 57, so every radius is checked, with a
+            // rectangle taller than it is wide so the two mirrors differ.
+            for (int radius = 1; radius <= 100; radius++) {
+                int width = radius * 2 + 10;
+                int height = radius * 2 + 17;
+                pntr_image* image = pntr_test_canvas(width, height);
+                NEQUALS(image, NULL);
+                pntr_draw_rectangle_rounded(image, 0, 0, width, height, radius, radius, radius, radius, PNTR_RED);
+
+                int lopsided = 0;
+                for (int y = 0; y < height; y++) {
+                    for (int x = 0; x < width; x++) {
+                        bool painted = pntr_test_painted(image, x, y);
+                        if (painted != pntr_test_painted(image, width - 1 - x, y) || painted != pntr_test_painted(image, x, height - 1 - y)) {
+                            lopsided++;
+                        }
+                    }
+                }
+                EQUALS(lopsided, 0);
+
+                pntr_unload_image(image);
+            }
+        });
+
         IT("pntr_draw_arc_thick() closes a full circle", {
             pntr_image* image = pntr_test_canvas(60, 60);
             NEQUALS(image, NULL);
