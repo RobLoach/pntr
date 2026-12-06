@@ -3605,6 +3605,15 @@ MODULE(pntr, {
                 EQUALS(pntr_test_painted_count(circle), 20 * 20);
 
                 pntr_unload_image(circle);
+
+                // Its rings shrink to nothing long before the thickness runs out.
+                pntr_image* rounded = pntr_test_canvas(20, 20);
+                NEQUALS(rounded, NULL);
+
+                pntr_draw_rectangle_thick_rounded(rounded, 0, 0, 20, 20, 0, 0, 0, 0, thicknesses[i], PNTR_RED);
+                EQUALS(pntr_test_painted_count(rounded), 20 * 20);
+
+                pntr_unload_image(rounded);
             }
         });
 
@@ -3898,6 +3907,7 @@ MODULE(pntr, {
             pntr_draw_line_vertical(image, 5, far, 10, PNTR_RED);
             pntr_draw_line_horizontal_thick(image, far, 5, 10, 3, PNTR_RED);
             pntr_draw_line_vertical_thick(image, 5, far, 10, 3, PNTR_RED);
+            pntr_draw_rectangle_thick_rounded(image, far, far, 10, 10, 2, 2, 2, 2, 3, PNTR_RED);
             pntr_draw_arc_fill(image, far, 10, 5.0f, 0.0f, 360.0f, 32, PNTR_RED);
             pntr_draw_point(image, far, far, PNTR_RED);
 
@@ -3905,6 +3915,7 @@ MODULE(pntr, {
             // other end of the range.
             pntr_draw_line_horizontal_thick(image, 5, INT_MIN + 1, 10, 4, PNTR_RED);
             pntr_draw_line_vertical_thick(image, INT_MIN + 1, 5, 10, 4, PNTR_RED);
+            pntr_draw_rectangle_thick_rounded(image, far, 0, 10, 10, INT_MIN, INT_MIN, INT_MIN, INT_MIN, 3, PNTR_RED);
 
             EQUALS(pntr_test_painted_count(image), 0);
 
