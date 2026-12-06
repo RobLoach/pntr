@@ -1785,6 +1785,47 @@ PNTR_API pntr_image* pntr_image_copy(pntr_image* image) {
     return newImage;
 }
 
+#ifndef PNTR_NO_ALPHABLEND
+/**
+ * Blends a source that is neither opaque nor fully transparent into the destination.
+ *
+ * @details Kept apart from pntr_blend_color() so that its opaque case stays small enough
+ * to inline into every caller.
+ *
+ * @internal
+ */
+static void _pntr_blend_color_translucent(pntr_color* dst, pntr_color src) {
+    // Blending onto a fully transparent destination is just the source. Letting it fall
+    // through to the math below would report an alpha of src.a + 1, since there is no
+    // destination contribution to absorb the excess from the shift.
+    if (dst->rgba.a == 0) {
+        *dst = src;
+        return;
+    }
+
+    unsigned int alpha = (unsigned int)src.rgba.a + 1;     // We are shifting by 8 (dividing by 256), so we need to take that excess into account
+
+    // An opaque destination stays opaque, and dividing by a constant is far cheaper than
+    // dividing by its alpha.
+    if (dst->rgba.a == 255) {
+        unsigned int opaqueAlpha = 255 * (256 - alpha);
+        dst->rgba.r = (unsigned char)((((unsigned int)src.rgba.r * alpha * 256 + (unsigned int)dst->rgba.r * opaqueAlpha) / 255) >> 8);
+        dst->rgba.g = (unsigned char)((((unsigned int)src.rgba.g * alpha * 256 + (unsigned int)dst->rgba.g * opaqueAlpha) / 255) >> 8);
+        dst->rgba.b = (unsigned char)((((unsigned int)src.rgba.b * alpha * 256 + (unsigned int)dst->rgba.b * opaqueAlpha) / 255) >> 8);
+        return;
+    }
+
+    unsigned int dstAlpha = (unsigned int)dst->rgba.a * (256 - alpha);
+    dst->rgba.a = (unsigned char)((alpha * 256 + dstAlpha) >> 8);
+
+    if (dst->rgba.a > 0) {
+        dst->rgba.r = (unsigned char)((((unsigned int)src.rgba.r * alpha * 256 + (unsigned int)dst->rgba.r * dstAlpha) / dst->rgba.a) >> 8);
+        dst->rgba.g = (unsigned char)((((unsigned int)src.rgba.g * alpha * 256 + (unsigned int)dst->rgba.g * dstAlpha) / dst->rgba.a) >> 8);
+        dst->rgba.b = (unsigned char)((((unsigned int)src.rgba.b * alpha * 256 + (unsigned int)dst->rgba.b * dstAlpha) / dst->rgba.a) >> 8);
+    }
+}
+#endif
+
 /**
  * Alpha blend the source color into the destination color.
  *
@@ -1805,26 +1846,8 @@ PNTR_API void pntr_blend_color(pntr_color* dst, pntr_color src) {
         return;
     }
     #ifndef PNTR_NO_ALPHABLEND
-        if (src.rgba.a == 0) {
-            return;
-        }
-
-        // Blending onto a fully transparent destination is just the source. Letting it fall
-        // through to the math below would report an alpha of src.a + 1, since there is no
-        // destination contribution to absorb the excess from the shift.
-        if (dst->rgba.a == 0) {
-            *dst = src;
-            return;
-        }
-
-        unsigned int alpha = (unsigned int)src.rgba.a + 1;     // We are shifting by 8 (dividing by 256), so we need to take that excess into account
-        unsigned int dstAlpha = (unsigned int)dst->rgba.a * (256 - alpha);
-        dst->rgba.a = (unsigned char)((alpha * 256 + dstAlpha) >> 8);
-
-        if (dst->rgba.a > 0) {
-            dst->rgba.r = (unsigned char)((((unsigned int)src.rgba.r * alpha * 256 + (unsigned int)dst->rgba.r * dstAlpha) / dst->rgba.a) >> 8);
-            dst->rgba.g = (unsigned char)((((unsigned int)src.rgba.g * alpha * 256 + (unsigned int)dst->rgba.g * dstAlpha) / dst->rgba.a) >> 8);
-            dst->rgba.b = (unsigned char)((((unsigned int)src.rgba.b * alpha * 256 + (unsigned int)dst->rgba.b * dstAlpha) / dst->rgba.a) >> 8);
+        if (src.rgba.a != 0) {
+            _pntr_blend_color_translucent(dst, src);
         }
     #endif
 }
@@ -7700,23 +7723,42 @@ PNTR_API void pntr_draw_image_flipped_tint_rec(pntr_image* dst, pntr_image* src,
         return;
     }
 
-    int dstX, dstY;
-    for (int y = 0; y < srcRec.height; y++) {
-        for (int x = 0; x < srcRec.width; x++) {
-            // Determine the destination pixels based on flip parameters
-            if (flipDiagonal) {
-                dstX = flipHorizontal ? srcRec.height - y - 1 : y;
-                dstY = flipVertical ? srcRec.width - x - 1 : x;
-            }
-            else {
-                dstY = flipVertical ? srcRec.height - y - 1 : y;
-                dstX = flipHorizontal ? srcRec.width - x - 1 : x;
-            }
+    // Clipped once up front rather than at every pixel, which also keeps a position near
+    // the end of the int range from overflowing. A diagonal flip swaps the width and height.
+    pntr_rectangle dstRect;
+    if (!_pntr_rectangle_intersect(posX, posY,
+            flipDiagonal ? srcRec.height : srcRec.width,
+            flipDiagonal ? srcRec.width : srcRec.height,
+            dst->clip.x, dst->clip.y, dst->clip.width, dst->clip.height, &dstRect)) {
+        return;
+    }
 
+    // Walks the visible rows of the flipped image. Each one reads a straight run of the
+    // source, a pixel apart, or a row apart when transposed, in either direction.
+    int srcPitch = src->pitch >> 2;
+    int x = dstRect.x - posX;
+    int step = flipDiagonal ? srcPitch : 1;
+    if (flipHorizontal) {
+        step = -step;
+    }
+    for (int y = dstRect.y - posY; y < dstRect.y - posY + dstRect.height; y++) {
+        // Which source pixel lands on the first visible pixel of this row.
+        int srcX, srcY;
+        if (flipDiagonal) {
+            srcX = flipVertical ? srcRec.width - y - 1 : y;
+            srcY = flipHorizontal ? srcRec.height - x - 1 : x;
+        }
+        else {
+            srcX = flipHorizontal ? srcRec.width - x - 1 : x;
+            srcY = flipVertical ? srcRec.height - y - 1 : y;
+        }
+
+        int srcIndex = (srcRec.y + srcY) * srcPitch + srcRec.x + srcX;
+        pntr_color* dstPixel = &PNTR_PIXEL(dst, dstRect.x, posY + y);
+        for (int i = 0; i < dstRect.width; i++) {
             // pntr_color_tint() returns the color untouched when the tint is PNTR_WHITE.
-            pntr_draw_point(dst, posX + dstX, posY + dstY,
-                pntr_color_tint(pntr_image_get_color(src, srcRec.x + x, srcRec.y + y), tint)
-            );
+            pntr_blend_color(dstPixel + i, pntr_color_tint(src->data[srcIndex], tint));
+            srcIndex += step;
         }
     }
 }
