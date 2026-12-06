@@ -1871,6 +1871,11 @@ MODULE(pntr, {
 
             // Negative coordinates clamp to the first pixel.
             COLOREQUALS(pntr_image_get_color_bilinear(image, -100.0f, -100.0f), topLeft);
+
+            // So does a coordinate past the range of an int, which used to overflow the
+            // conversion to a pixel.
+            COLOREQUALS(pntr_image_get_color_bilinear(image, 1.0e30f, 0.0f), topRight);
+            COLOREQUALS(pntr_image_get_color_bilinear(image, 0.0f, -1.0e30f), topLeft);
         });
 
         IT("pntr_image_get_color_bilinear() on a 1x1 image", {
@@ -3934,6 +3939,13 @@ MODULE(pntr, {
             pntr_draw_image_flipped(image, flipped, far, 0, true, false, false);
             pntr_draw_image_flipped(image, flipped, 0, far, false, true, true);
             pntr_unload_image(flipped);
+
+            // pntr_draw_image_scaled() used to subtract its offset from each pixel's position.
+            pntr_image* scaled = pntr_gen_image_color(10, 10, PNTR_RED);
+            NEQUALS(scaled, NULL);
+            pntr_draw_image_scaled(image, scaled, INT_MIN, 5, 2.0f, 2.0f, 15.0f, 0.0f, PNTR_FILTER_NEARESTNEIGHBOR, PNTR_WHITE);
+            pntr_draw_image_scaled(image, scaled, far, 5, 2.0f, 2.0f, 0.0f, 0.0f, PNTR_FILTER_NEARESTNEIGHBOR, PNTR_GREEN);
+            pntr_unload_image(scaled);
 
             EQUALS(pntr_test_painted_count(image), 0);
 
