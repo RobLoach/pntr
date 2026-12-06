@@ -4515,12 +4515,21 @@ PNTR_API void pntr_draw_rectangle_thick_rounded(pntr_image* dst, int x, int y, i
         return;
     }
     for (int i = 0; i < thickness; i++) {
+        // Each ring is two pixels narrower and shorter than the one before it, so once one
+        // has nothing left, neither does any after it. Stopping there keeps a huge thickness
+        // quick, and keeps `i * 2` from overflowing.
+        if (width - i <= i || height - i <= i) {
+            break;
+        }
+
+        // Clamped and compared rather than subtracted, so a coordinate or radius near the
+        // end of the int range can't overflow.
         pntr_draw_rectangle_rounded(dst,
-            x + i, y + i, width - i * 2, height - i * 2,
-            topLeftRadius - i > 0 ? topLeftRadius - i : 0,
-            topRightRadius - i > 0 ? topRightRadius - i : 0,
-            bottomLeftRadius - i > 0 ? bottomLeftRadius - i : 0,
-            bottomRightRadius - i > 0 ? bottomRightRadius - i : 0,
+            _pntr_add_clamped(x, i), _pntr_add_clamped(y, i), width - i * 2, height - i * 2,
+            topLeftRadius > i ? topLeftRadius - i : 0,
+            topRightRadius > i ? topRightRadius - i : 0,
+            bottomLeftRadius > i ? bottomLeftRadius - i : 0,
+            bottomRightRadius > i ? bottomRightRadius - i : 0,
             color);
     }
 }
