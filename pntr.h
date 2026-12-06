@@ -1867,6 +1867,70 @@ static int _pntr_add_clamped(int a, int b) {
 }
 
 /**
+ * Finds the pixel for a point on an arc, as an offset from the arc's center.
+ *
+ * @details The nearest pixel is used when it's inside the disc of the same radius, which is
+ * what pntr_draw_rectangle_rounded_fill() fills, so an outline never pokes out of its fill.
+ * Otherwise the nearest pixel that is inside it is used. Truncating instead pulled every
+ * point towards the center, and with the approximated sine and cosine, an arc with a radius
+ * of 4 reached only 3 pixels out.
+ *
+ * @param radius The radius of the arc. Must be zero or more.
+ * @param angle The angle of the point, in radians.
+ * @param offsetX Where to put the horizontal offset from the center.
+ * @param offsetY Where to put the vertical offset from the center.
+ *
+ * @internal
+ */
+static void _pntr_arc_point(float radius, float angle, int* offsetX, int* offsetY) {
+    // Clamped, so a huge radius can't overflow the casts and squares below. It's off the
+    // image either way.
+    radius = PNTR_MIN(radius, 1.0e9f);
+    float cosine = PNTR_COSF(angle);
+    float sine = PNTR_SINF(angle);
+
+    // The approximated sine and cosine can land a little outside the unit circle, which put
+    // even a truncated point outside the disc from a radius of 25. One step of Newton's method
+    // for the inverse square root of the squared length brings them back to just inside it.
+    float lengthSquared = cosine * cosine + sine * sine;
+    if (lengthSquared > 1.0f) {
+        float scale = (3.0f - lengthSquared) * 0.5f;
+        cosine *= scale;
+        sine *= scale;
+    }
+    float x = radius * cosine;
+    float y = radius * sine;
+
+    // The largest squared distance inside the disc, in whole numbers, so that it's exact for a
+    // whole radius.
+    int64_t whole = (int64_t)radius;
+    float fraction = radius - (float)whole;
+    int64_t limit = whole * whole + (int64_t)(fraction * (2.0f * (float)whole + fraction));
+
+    // Start at the nearest pixel, and step it in until it's inside the disc. A step that
+    // lands inside wins over one that doesn't. Otherwise the step is on whichever axis
+    // rounding pushed furthest out, which is the nearer of the two.
+    int pointX = (x >= 0.0f) ? (int)(x + 0.5f) : -(int)(-x + 0.5f);
+    int pointY = (y >= 0.0f) ? (int)(y + 0.5f) : -(int)(-y + 0.5f);
+    while ((int64_t)pointX * pointX + (int64_t)pointY * pointY > limit) {
+        int inX = pointX + ((pointX > 0) ? -1 : 1);
+        int inY = pointY + ((pointY > 0) ? -1 : 1);
+        bool xFits = (int64_t)inX * inX + (int64_t)pointY * pointY <= limit;
+        bool yFits = (int64_t)pointX * pointX + (int64_t)inY * inY <= limit;
+        bool stepX = (xFits != yFits) ? xFits : PNTR_FABSF((float)pointX) - PNTR_FABSF(x) > PNTR_FABSF((float)pointY) - PNTR_FABSF(y);
+        if (stepX) {
+            pointX = inX;
+        }
+        else {
+            pointY = inY;
+        }
+    }
+
+    *offsetX = pointX;
+    *offsetY = pointY;
+}
+
+/**
  * Convert a float to an int without overflowing it.
  *
  * @details Converting a float outside the int range is undefined behavior, and platforms
@@ -2978,9 +3042,10 @@ PNTR_API void pntr_draw_line_horizontal_thick(pntr_image* dst, int posX, int pos
     // The caps sit on the first and last pixel of the line, which is the last pixel the
     // rectangle covers rather than the one past it. They use the same brush as a line
     // that is not axis-aligned, so both run the same thickness.
-    pntr_draw_rectangle_fill(dst, posX, posY - thickness / 2, width, thickness, color);
+    // Clamped, so a line near the end of the int range can't overflow.
+    pntr_draw_rectangle_fill(dst, posX, _pntr_add_clamped(posY, -(thickness / 2)), width, thickness, color);
     _pntr_draw_thick_point(dst, posX, posY, thickness, color);
-    _pntr_draw_thick_point(dst, posX + width - 1, posY, thickness, color);
+    _pntr_draw_thick_point(dst, _pntr_add_clamped(_pntr_add_clamped(posX, width), -1), posY, thickness, color);
 }
 
 /**
@@ -3060,9 +3125,10 @@ PNTR_API void pntr_draw_line_vertical_thick(pntr_image* dst, int posX, int posY,
     // The caps sit on the first and last pixel of the line, which is the last pixel the
     // rectangle covers rather than the one past it. They use the same brush as a line
     // that is not axis-aligned, so both run the same thickness.
-    pntr_draw_rectangle_fill(dst, posX - thickness / 2, posY, thickness, height, color);
+    // Clamped, so a line near the end of the int range can't overflow.
+    pntr_draw_rectangle_fill(dst, _pntr_add_clamped(posX, -(thickness / 2)), posY, thickness, height, color);
     _pntr_draw_thick_point(dst, posX, posY, thickness, color);
-    _pntr_draw_thick_point(dst, posX, posY + height - 1, thickness, color);
+    _pntr_draw_thick_point(dst, posX, _pntr_add_clamped(_pntr_add_clamped(posY, height), -1), thickness, color);
 }
 
 /**
@@ -4158,10 +4224,9 @@ PNTR_API void pntr_draw_arc(pntr_image* dst, int centerX, int centerY, float rad
     // Draw each line segment
     for (int i = 0; i < segments; i++) {
         endAngleRad = startAngleRad + (float)i * stepAngle;
-        pntr_draw_point(dst,
-            _pntr_add_clamped(centerX, (int)(radius * PNTR_COSF(endAngleRad))),
-            _pntr_add_clamped(centerY, (int)(radius * PNTR_SINF(endAngleRad))),
-            color);
+        int offsetX, offsetY;
+        _pntr_arc_point(radius, endAngleRad, &offsetX, &offsetY);
+        pntr_draw_point(dst, _pntr_add_clamped(centerX, offsetX), _pntr_add_clamped(centerY, offsetY), color);
     }
 }
 
@@ -4204,13 +4269,17 @@ PNTR_API void pntr_draw_arc_thick(pntr_image* dst, int centerX, int centerY, flo
     float stepAngle = (endAngleRad - startAngleRad) / (float)(segments);
 
     // Draw the arc with line segments
-    int x1 = _pntr_add_clamped(centerX, (int)(radius * PNTR_COSF(startAngleRad)));
-    int y1 = _pntr_add_clamped(centerY, (int)(radius * PNTR_SINF(startAngleRad)));
+    int x1, y1;
+    _pntr_arc_point(radius, startAngleRad, &x1, &y1);
+    x1 = _pntr_add_clamped(centerX, x1);
+    y1 = _pntr_add_clamped(centerY, y1);
     float angle;
     for (int i = 1; i <= segments; i++) {
         angle = startAngleRad + (float)i * stepAngle;
-        int x2 = _pntr_add_clamped(centerX, (int)(radius * PNTR_COSF(angle)));
-        int y2 = _pntr_add_clamped(centerY, (int)(radius * PNTR_SINF(angle)));
+        int x2, y2;
+        _pntr_arc_point(radius, angle, &x2, &y2);
+        x2 = _pntr_add_clamped(centerX, x2);
+        y2 = _pntr_add_clamped(centerY, y2);
         pntr_draw_line_thick(dst, x1, y1, x2, y2, thickness, color);
         x1 = x2;
         y1 = y2;
@@ -4261,8 +4330,9 @@ PNTR_API void pntr_draw_arc_fill(pntr_image* dst, int centerX, int centerY, floa
     float angle;
     for (int i = 0; i <= segments; i++) {
         angle = startAngleRad + (float)i * stepAngle;
-        points[i].x = _pntr_add_clamped(centerX, (int)(radius * PNTR_COSF(angle)));
-        points[i].y = _pntr_add_clamped(centerY, (int)(radius * PNTR_SINF(angle)));
+        _pntr_arc_point(radius, angle, &points[i].x, &points[i].y);
+        points[i].x = _pntr_add_clamped(centerX, points[i].x);
+        points[i].y = _pntr_add_clamped(centerY, points[i].y);
     }
 
     points[segments + 1].x = centerX;
@@ -4375,10 +4445,42 @@ PNTR_API void pntr_draw_rectangle_rounded(pntr_image* dst, int x, int y, int wid
     // Each corner sweeps a quarter turn, clockwise, from the straight edge before it to
     // the straight edge after it. The sweep is half-open, so it stops one step short of
     // that second edge, whose own first pixel sits where the sweep would have ended.
-    pntr_draw_arc(dst, _pntr_add_clamped(x, topLeftRadius), _pntr_add_clamped(y, topLeftRadius), (float)topLeftRadius, 180.0f, 270.0f, topLeftRadius * 2, color); // Top Left
-    pntr_draw_arc(dst, right - topRightRadius, _pntr_add_clamped(y, topRightRadius), (float)topRightRadius, 270.0f, 360.0f, topRightRadius * 2, color); // Top Right
-    pntr_draw_arc(dst, right - bottomRightRadius, bottom - bottomRightRadius, (float)bottomRightRadius, 0.0f, 90.0f, bottomRightRadius * 2, color); // Bottom Right
-    pntr_draw_arc(dst, _pntr_add_clamped(x, bottomLeftRadius), bottom - bottomLeftRadius, (float)bottomLeftRadius, 90.0f, 180.0f, bottomLeftRadius * 2, color); // Bottom Left
+    //
+    // The points are found once per radius, from 0 to 90 inclusive, and mirrored into each
+    // corner with that radius, which is exact for a whole pixel offset. A mirrored sweep
+    // runs backwards, so the bottom left and top right corners skip the first point
+    // rather than the last.
+    int radii[4] = {bottomRightRadius, bottomLeftRadius, topLeftRadius, topRightRadius};
+    int signX[4] = {1, -1, -1, 1};
+    int signY[4] = {1, 1, -1, -1};
+    int centerX[4] = {right - bottomRightRadius, _pntr_add_clamped(x, bottomLeftRadius), _pntr_add_clamped(x, topLeftRadius), right - topRightRadius};
+    int centerY[4] = {bottom - bottomRightRadius, bottom - bottomLeftRadius, _pntr_add_clamped(y, topLeftRadius), _pntr_add_clamped(y, topRightRadius)};
+    for (int corner = 0; corner < 4; corner++) {
+        int radius = radii[corner];
+        bool done = false;
+        for (int previous = 0; previous < corner; previous++) {
+            done = done || radii[previous] == radius;
+        }
+        if (done) {
+            continue;
+        }
+
+        // A corner without a radius is the single pixel where its edges meet.
+        int segments = PNTR_MAX(radius * 2, 1);
+        float stepAngle = (PNTR_PI / 2.0f) / (float)segments;
+        for (int i = 0; i <= segments; i++) {
+            int offsetX, offsetY;
+            _pntr_arc_point((float)radius, (float)i * stepAngle, &offsetX, &offsetY);
+
+            for (int other = corner; other < 4; other++) {
+                bool backwards = (other % 2) == 1;
+                if (radii[other] != radius || (backwards ? i == 0 : i == segments)) {
+                    continue;
+                }
+                pntr_draw_point(dst, _pntr_add_clamped(centerX[other], signX[other] * offsetX), _pntr_add_clamped(centerY[other], signY[other] * offsetY), color);
+            }
+        }
+    }
 }
 
 /**

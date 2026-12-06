@@ -82,10 +82,12 @@ jobs:
       # suite loads resources/image.png and friends relative to its working directory.
       # -fno-sanitize-recover=all matters: UBSan reports and then carries on by default,
       # which would leave this step green. -O0 keeps the compile quick and the traces exact.
+      # float-cast-overflow is named on its own because undefined leaves it out, and pntr
+      # casts a lot of floats to ints.
       run: |
         cd test
         gcc -std=c99 -g -O0 \
-          -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
+          -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer \
           -Wall -Wextra -Wpedantic -Werror -Wconversion -Wsign-conversion \
           -o pntr_test_sanitize pntr_test.c -lm
         ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 ./pntr_test_sanitize

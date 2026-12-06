@@ -3896,8 +3896,15 @@ MODULE(pntr, {
             pntr_draw_rectangle_thick(image, far, 0, 10, 10, 3, PNTR_RED);
             pntr_draw_line_horizontal(image, far, 5, 10, PNTR_RED);
             pntr_draw_line_vertical(image, 5, far, 10, PNTR_RED);
+            pntr_draw_line_horizontal_thick(image, far, 5, 10, 3, PNTR_RED);
+            pntr_draw_line_vertical_thick(image, 5, far, 10, 3, PNTR_RED);
             pntr_draw_arc_fill(image, far, 10, 5.0f, 0.0f, 360.0f, 32, PNTR_RED);
             pntr_draw_point(image, far, far, PNTR_RED);
+
+            // A thick line's brush reaches back from its position, which overflowed at the
+            // other end of the range.
+            pntr_draw_line_horizontal_thick(image, 5, INT_MIN + 1, 10, 4, PNTR_RED);
+            pntr_draw_line_vertical_thick(image, INT_MIN + 1, 5, 10, 4, PNTR_RED);
 
             EQUALS(pntr_test_painted_count(image), 0);
 
@@ -5108,6 +5115,67 @@ MODULE(pntr, {
             EQUALS(pntr_test_painted(image, 30, 10), true);
 
             pntr_unload_image(image);
+        });
+
+        IT("pntr_draw_arc() and pntr_draw_arc_thick() reach as far as pntr_draw_circle()", {
+            pntr_image* circle = pntr_test_canvas(16, 16);
+            pntr_image* arc = pntr_test_canvas(16, 16);
+            NEQUALS(circle, NULL);
+            NEQUALS(arc, NULL);
+            pntr_draw_circle(circle, 8, 8, 4, PNTR_RED);
+            pntr_rectangle circleBounds = pntr_test_painted_bounds(circle, PNTR_TEST_BACKGROUND);
+
+            // Arc points used to be truncated towards the center, so with the approximated
+            // cosine, a radius of 4 only reached 3 pixels out.
+            pntr_draw_arc(arc, 8, 8, 4.0f, 0.0f, 360.0f, 64, PNTR_RED);
+            pntr_rectangle arcBounds = pntr_test_painted_bounds(arc, PNTR_TEST_BACKGROUND);
+            RECTEQUALS(arcBounds, circleBounds);
+
+            // The points stay inside the disc of the same radius, which is what
+            // pntr_draw_rectangle_rounded_fill() fills under pntr_draw_rectangle_rounded().
+            for (int y = 0; y < 16; y++) {
+                for (int x = 0; x < 16; x++) {
+                    if (pntr_test_painted(arc, x, y)) {
+                        LESSEREQ((x - 8) * (x - 8) + (y - 8) * (y - 8), 16);
+                    }
+                }
+            }
+
+            pntr_clear_background(arc, PNTR_TEST_BACKGROUND);
+            pntr_draw_arc_thick(arc, 8, 8, 4.0f, 0.0f, 360.0f, 64, 1, PNTR_RED);
+            arcBounds = pntr_test_painted_bounds(arc, PNTR_TEST_BACKGROUND);
+            RECTEQUALS(arcBounds, circleBounds);
+
+            pntr_unload_image(circle);
+            pntr_unload_image(arc);
+        });
+
+        IT("pntr_draw_rectangle_rounded() never pokes out of pntr_draw_rectangle_rounded_fill()", {
+            // The approximated sine and cosine land a little outside the unit circle, which put
+            // arc points outside the disc from a radius of 25, and outlines past their fill
+            // from 38.
+            for (int radius = 1; radius <= 100; radius++) {
+                int size = radius * 2 + 10;
+                pntr_image* outline = pntr_test_canvas(size, size);
+                pntr_image* fill = pntr_test_canvas(size, size);
+                NEQUALS(outline, NULL);
+                NEQUALS(fill, NULL);
+                pntr_draw_rectangle_rounded(outline, 0, 0, size, size, radius, radius, radius, radius, PNTR_RED);
+                pntr_draw_rectangle_rounded_fill(fill, 0, 0, size, size, radius, PNTR_RED);
+
+                int outside = 0;
+                for (int y = 0; y < size; y++) {
+                    for (int x = 0; x < size; x++) {
+                        if (pntr_test_painted(outline, x, y) && !pntr_test_painted(fill, x, y)) {
+                            outside++;
+                        }
+                    }
+                }
+                EQUALS(outside, 0);
+
+                pntr_unload_image(outline);
+                pntr_unload_image(fill);
+            }
         });
 
         IT("pntr_draw_arc_thick() closes a full circle", {
