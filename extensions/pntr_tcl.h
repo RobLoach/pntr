@@ -1011,7 +1011,8 @@ static TCL_Result _pntr_tcl_run_file(pntr_tcl* state, const char* fileName) {
     if (result == TCL_RETURN) {
         result = TCL_OK;
     }
-    if (result == TCL_ERROR) {
+    // An error without a line, like nesting too deeply, is located by the source it's from.
+    if (result == TCL_ERROR && (TCL_GetErrorLine(state->tcl) > 0 || previous == NULL)) {
         _pntr_tcl_locate(state, fileName);
     }
     state->fileName = previous;
