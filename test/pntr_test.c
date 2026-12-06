@@ -1871,6 +1871,11 @@ MODULE(pntr, {
 
             // Negative coordinates clamp to the first pixel.
             COLOREQUALS(pntr_image_get_color_bilinear(image, -100.0f, -100.0f), topLeft);
+
+            // So does a coordinate past the range of an int, which used to overflow the
+            // conversion to a pixel.
+            COLOREQUALS(pntr_image_get_color_bilinear(image, 1.0e30f, 0.0f), topRight);
+            COLOREQUALS(pntr_image_get_color_bilinear(image, 0.0f, -1.0e30f), topLeft);
         });
 
         IT("pntr_image_get_color_bilinear() on a 1x1 image", {

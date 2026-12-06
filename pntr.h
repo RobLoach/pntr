@@ -3339,17 +3339,40 @@ PNTR_API void pntr_draw_rectangle_gradient_rec(pntr_image* dst, pntr_rectangle r
         return;
     }
 
-    float width = (float)rect.width;
+    // Each row runs between the colors at its two ends, which are found once per row and
+    // then stepped across it in 16.16 fixed point, rather than weighing all four corners at
+    // every pixel. The step rounds towards zero, so it never passes the color at the end.
+    unsigned char corners[4][4] = {
+        {topLeft.rgba.r, topLeft.rgba.g, topLeft.rgba.b, topLeft.rgba.a},
+        {topRight.rgba.r, topRight.rgba.g, topRight.rgba.b, topRight.rgba.a},
+        {bottomLeft.rgba.r, bottomLeft.rgba.g, bottomLeft.rgba.b, bottomLeft.rgba.a},
+        {bottomRight.rgba.r, bottomRight.rgba.g, bottomRight.rgba.b, bottomRight.rgba.a}
+    };
     float height = (float)rect.height;
-    for (int x = dstRect.x; x < dstRect.x + dstRect.width; x++) {
-        float factorX = (float)(x - rect.x) / width;
-        for (int y = dstRect.y; y < dstRect.y + dstRect.height; y++) {
-            pntr_draw_point_unsafe(dst, x, y, pntr_color_bilinear_interpolate(
-                topLeft, bottomLeft,
-                topRight, bottomRight,
-                factorX,
-                (float)(y - rect.y) / height
-            ));
+    for (int y = dstRect.y; y < dstRect.y + dstRect.height; y++) {
+        float factorY = (float)(y - rect.y) / height;
+        int32_t value[4];
+        int32_t step[4];
+        for (int channel = 0; channel < 4; channel++) {
+            float left = (float)corners[0][channel] + (float)(corners[2][channel] - corners[0][channel]) * factorY;
+            float right = (float)corners[1][channel] + (float)(corners[3][channel] - corners[1][channel]) * factorY;
+            step[channel] = (int32_t)((right - left) * 65536.0f / (float)rect.width);
+
+            // Rounded to the nearest whole value, and moved along to the first visible pixel.
+            value[channel] = (int32_t)(left * 65536.0f) + 32768 + (int32_t)((int64_t)step[channel] * (dstRect.x - rect.x));
+        }
+
+        int32_t red = value[0];
+        int32_t green = value[1];
+        int32_t blue = value[2];
+        int32_t alpha = value[3];
+        pntr_color* pixel = &PNTR_PIXEL(dst, dstRect.x, y);
+        for (int x = 0; x < dstRect.width; x++) {
+            pntr_blend_color(pixel + x, PNTR_NEW_COLOR((unsigned char)(red >> 16), (unsigned char)(green >> 16), (unsigned char)(blue >> 16), (unsigned char)(alpha >> 16)));
+            red += step[0];
+            green += step[1];
+            blue += step[2];
+            alpha += step[3];
         }
     }
 }
@@ -4653,6 +4676,138 @@ PNTR_API pntr_color pntr_image_get_color(pntr_image* image, int x, int y) {
 }
 
 /**
+ * Weighs one channel of the four samples of a bilinear interpolation.
+ *
+ * @details The weights are whole numbers that add up to exactly 65536, so the result is
+ * rounded to the nearest whole value with a shift rather than a division, can't reach
+ * past the end of the channel, and four identical samples come back exactly as they were.
+ * That last part matters: a scaled draw of a fully opaque image has to stay at an alpha
+ * of 255, or PNTR_NO_ALPHABLEND discards it outright.
+ *
+ * @param sample00 The channel of the sample at the top left.
+ * @param sample01 The channel of the sample at the bottom left.
+ * @param sample10 The channel of the sample at the top right.
+ * @param sample11 The channel of the sample at the bottom right.
+ * @param weight00 The weight of the sample at the top left.
+ * @param weight01 The weight of the sample at the bottom left.
+ * @param weight10 The weight of the sample at the top right.
+ * @param weight11 The weight of the sample at the bottom right.
+ *
+ * @return The weighted channel, rounded to the nearest whole value.
+ *
+ * @see pntr_color_bilinear_interpolate()
+ *
+ * @internal
+ */
+static uint8_t _pntr_bilinear_channel(uint8_t sample00, uint8_t sample01, uint8_t sample10, uint8_t sample11, uint32_t weight00, uint32_t weight01, uint32_t weight10, uint32_t weight11) {
+    return (uint8_t)(((uint32_t)sample00 * weight00 + (uint32_t)sample01 * weight01 + (uint32_t)sample10 * weight10 + (uint32_t)sample11 * weight11 + 32768) >> 16);
+}
+
+/**
+ * Converts a 0 to 1 coordinate of a bilinear interpolation to 256ths.
+ *
+ * @details Clamped first, so a coordinate outside of the range, or NaN, can't overflow the
+ * conversion. A 256th of the way between two samples is too small a step to change a
+ * channel by more than one.
+ *
+ * @param coordinate The coordinate, from 0 to 1.
+ *
+ * @return The coordinate, from 0 to 256.
+ *
+ * @internal
+ */
+static uint32_t _pntr_bilinear_fraction(float coordinate) {
+    if (!(coordinate > 0.0f)) {
+        return 0;
+    }
+    if (coordinate >= 1.0f) {
+        return 256;
+    }
+
+    return (uint32_t)(coordinate * 256.0f + 0.5f);
+}
+
+/**
+ * Bilinear interpolates four colors, with coordinates in 256ths.
+ *
+ * @param color00 The top left color.
+ * @param color01 The bottom left color.
+ * @param color10 The top right color.
+ * @param color11 The bottom right color.
+ * @param x From 0 to 256, how far from color00 towards color10.
+ * @param y From 0 to 256, how far from color00 towards color01.
+ *
+ * @return The bilinear interpolated color.
+ *
+ * @see pntr_color_bilinear_interpolate()
+ *
+ * @internal
+ */
+static pntr_color _pntr_color_bilinear_interpolate(pntr_color color00, pntr_color color01, pntr_color color10, pntr_color color11, uint32_t x, uint32_t y) {
+    // Weighed once and shared by the four channels, rather than recomputed sixteen times,
+    // in whole numbers that add up to exactly 65536.
+    uint32_t weight00 = (256 - x) * (256 - y);
+    uint32_t weight01 = (256 - x) * y;
+    uint32_t weight10 = x * (256 - y);
+    uint32_t weight11 = x * y;
+
+    return PNTR_NEW_COLOR(
+        _pntr_bilinear_channel(color00.rgba.r, color01.rgba.r, color10.rgba.r, color11.rgba.r, weight00, weight01, weight10, weight11),
+        _pntr_bilinear_channel(color00.rgba.g, color01.rgba.g, color10.rgba.g, color11.rgba.g, weight00, weight01, weight10, weight11),
+        _pntr_bilinear_channel(color00.rgba.b, color01.rgba.b, color10.rgba.b, color11.rgba.b, weight00, weight01, weight10, weight11),
+        _pntr_bilinear_channel(color00.rgba.a, color01.rgba.a, color10.rgba.a, color11.rgba.a, weight00, weight01, weight10, weight11)
+    );
+}
+
+/**
+ * Finds the two rows of a portion of an image that a bilinear sample falls between.
+ *
+ * @param image The image to sample from.
+ * @param srcRect The portion of the image to sample from. It is expected to be within the image.
+ * @param y The row to sample, relative to the source rectangle, in 16.16 fixed point.
+ * @param nextRow Where to put the row below, which is the same row at the bottom edge.
+ * @param yFraction Where to put how far the sample is towards the row below, in 256ths.
+ *
+ * @return The row above, starting at the left of the source rectangle.
+ *
+ * @internal
+ */
+static pntr_color* _pntr_bilinear_rows(pntr_image* image, pntr_rectangle srcRect, uint64_t y, pntr_color** nextRow, uint32_t* yFraction) {
+    int yPixel = (int)PNTR_MIN(y >> 16, (uint64_t)(srcRect.height - 1));
+    *yFraction = (yPixel >= srcRect.height - 1) ? 0 : (uint32_t)(((y & 0xFFFF) + 128) >> 8);
+
+    pntr_color* row = &PNTR_PIXEL(image, srcRect.x, srcRect.y + yPixel);
+    *nextRow = (yPixel >= srcRect.height - 1) ? row : row + (image->pitch >> 2);
+    return row;
+}
+
+/**
+ * Bilinearly samples between two rows of an image.
+ *
+ * @param row The row above, from _pntr_bilinear_rows().
+ * @param nextRow The row below, from _pntr_bilinear_rows().
+ * @param width How many pixels wide the rows are.
+ * @param x The column to sample, in 16.16 fixed point.
+ * @param yFraction How far the sample is towards the row below, in 256ths.
+ *
+ * @return The bilinear interpolated color.
+ *
+ * @internal
+ */
+static pntr_color _pntr_bilinear_sample(pntr_color* row, pntr_color* nextRow, int width, uint64_t x, uint32_t yFraction) {
+    int xPixel = (int)PNTR_MIN(x >> 16, (uint64_t)(width - 1));
+    uint32_t xFraction = (xPixel >= width - 1) ? 0 : (uint32_t)(((x & 0xFFFF) + 128) >> 8);
+
+    // A sample right on a pixel is that pixel, which is every other one of a scale of two.
+    if (xFraction == 0 && yFraction == 0) {
+        return row[xPixel];
+    }
+
+    int next = (xPixel >= width - 1) ? xPixel : xPixel + 1;
+    return _pntr_color_bilinear_interpolate(row[xPixel], nextRow[xPixel], row[next], nextRow[next], xFraction, yFraction);
+}
+
+/**
  * Sample a color from a portion of an image, bilinearly interpolating the four surrounding pixels.
  *
  * The given coordinates are relative to the top left of `srcRect`, and are clamped so that only
@@ -4674,45 +4829,27 @@ static pntr_color _pntr_image_get_color_bilinear_rec(pntr_image* image, pntr_rec
         return PNTR_BLANK;
     }
 
-    // Clamp the coordinates to the source rectangle.
-    if (x < 0.0f) {
+    // Clamp the coordinates to the source rectangle, before the conversions below, so that
+    // one far outside of it, or NaN, can't overflow them.
+    float lastX = (float)(srcRect.width - 1);
+    float lastY = (float)(srcRect.height - 1);
+    if (!(x > 0.0f)) {
         x = 0.0f;
     }
-    if (y < 0.0f) {
+    else if (x > lastX) {
+        x = lastX;
+    }
+    if (!(y > 0.0f)) {
         y = 0.0f;
     }
-
-    int xPixel = (int)x;
-    int yPixel = (int)y;
-    float xFraction = x - PNTR_FLOORF(x);
-    float yFraction = y - PNTR_FLOORF(y);
-
-    if (xPixel >= srcRect.width - 1) {
-        xPixel = srcRect.width - 1;
-        xFraction = 0.0f;
-    }
-    if (yPixel >= srcRect.height - 1) {
-        yPixel = srcRect.height - 1;
-        yFraction = 0.0f;
+    else if (y > lastY) {
+        y = lastY;
     }
 
-    // The neighbouring pixel is clamped to the last pixel of the source rectangle.
-    int xPixelPlusOne = (xPixel + 1 >= srcRect.width) ? xPixel : xPixel + 1;
-    int yPixelPlusOne = (yPixel + 1 >= srcRect.height) ? yPixel : yPixel + 1;
-
-    xPixel += srcRect.x;
-    yPixel += srcRect.y;
-    xPixelPlusOne += srcRect.x;
-    yPixelPlusOne += srcRect.y;
-
-    return pntr_color_bilinear_interpolate(
-        PNTR_PIXEL(image, xPixel, yPixel),
-        PNTR_PIXEL(image, xPixel, yPixelPlusOne),
-        PNTR_PIXEL(image, xPixelPlusOne, yPixel),
-        PNTR_PIXEL(image, xPixelPlusOne, yPixelPlusOne),
-        xFraction,
-        yFraction
-    );
+    pntr_color* nextRow;
+    uint32_t yFraction;
+    pntr_color* row = _pntr_bilinear_rows(image, srcRect, (uint64_t)(y * 65536.0f), &nextRow, &yFraction);
+    return _pntr_bilinear_sample(row, nextRow, srcRect.width, (uint64_t)(x * 65536.0f), yFraction);
 }
 
 /**
@@ -5229,13 +5366,17 @@ PNTR_API pntr_image* pntr_image_resize(pntr_image* image, int newWidth, int newH
 
     switch (filter) {
         case PNTR_FILTER_BILINEAR: {
-            float xRatio = (float)image->width / (float)newWidth;
-            float yRatio = (float)image->height / (float)newHeight;
+            // In 16.16 fixed point, so each step across the source is a whole number add.
+            pntr_rectangle srcRect = PNTR_CLITERAL(pntr_rectangle) { 0, 0, image->width, image->height };
+            uint64_t xStep = ((uint64_t)image->width << 16) / (uint64_t)newWidth;
+            uint64_t yStep = ((uint64_t)image->height << 16) / (uint64_t)newHeight;
 
             for (int y = 0; y < newHeight; y++) {
-                float srcY = (float)y * yRatio;
+                pntr_color* nextRow;
+                uint32_t yFraction;
+                pntr_color* row = _pntr_bilinear_rows(image, srcRect, (uint64_t)y * yStep, &nextRow, &yFraction);
                 for (int x = 0; x < newWidth; x++) {
-                    PNTR_PIXEL(output, x, y) = pntr_image_get_color_bilinear(image, (float)x * xRatio, srcY);
+                    PNTR_PIXEL(output, x, y) = _pntr_bilinear_sample(row, nextRow, image->width, (uint64_t)x * xStep, yFraction);
                 }
             }
         }
@@ -7860,21 +8001,24 @@ PNTR_API void pntr_draw_image_scaled_rec(pntr_image* dst, pntr_image* src, pntr_
 
     switch (filter) {
         case PNTR_FILTER_BILINEAR: {
-            float xRatio = (float)srcRect.width / (float)newWidth;
-            float yRatio = (float)srcRect.height / (float)newHeight;
+            // In 16.16 fixed point, so each step across the source is a whole number add.
+            uint64_t xStep = ((uint64_t)srcRect.width << 16) / (uint64_t)newWidth;
+            uint64_t yStep = ((uint64_t)srcRect.height << 16) / (uint64_t)newHeight;
 
             for (int y = 0; y < newHeight; y++) {
                 int yPosition = posY + y - offsetYRatio;
                 if (yPosition < dst->clip.y || yPosition >= dst->clip.y + dst->clip.height) {
                     continue;
                 }
-                float srcY = (float)y * yRatio;
+                pntr_color* nextRow;
+                uint32_t yFraction;
+                pntr_color* row = _pntr_bilinear_rows(src, srcRect, (uint64_t)y * yStep, &nextRow, &yFraction);
                 for (int x = 0; x < newWidth; x++) {
                     int xPosition = posX + x - offsetXRatio;
                     if (xPosition < dst->clip.x || xPosition >= dst->clip.x + dst->clip.width) {
                         continue;
                     }
-                    pntr_color pixel = _pntr_image_get_color_bilinear_rec(src, srcRect, (float)x * xRatio, srcY);
+                    pntr_color pixel = _pntr_bilinear_sample(row, nextRow, srcRect.width, (uint64_t)x * xStep, yFraction);
                     if (tint.value != PNTR_WHITE_VALUE) {
                         pixel = pntr_color_tint(pixel, tint);
                     }
@@ -8313,46 +8457,10 @@ PNTR_API pntr_image* pntr_image_rotate(pntr_image* image, float degrees, pntr_fi
 }
 
 /**
- * Weigh one channel of the four samples of a bilinear interpolation.
- *
- * @details Rounds to the nearest value rather than truncating. The four weights sum to
- * exactly one in exact arithmetic but not in float, so truncating let four identical
- * samples interpolate to one less than the value they all held: a scaled draw of a fully
- * opaque image came out at an alpha of 254, which PNTR_NO_ALPHABLEND then discarded
- * outright. Rounding makes the identical case exact for every fractional coordinate.
- *
- * @param sample00 The channel of the sample at the top left.
- * @param sample01 The channel of the sample at the bottom left.
- * @param sample10 The channel of the sample at the top right.
- * @param sample11 The channel of the sample at the bottom right.
- * @param weight00 The weight of the sample at the top left.
- * @param weight01 The weight of the sample at the bottom left.
- * @param weight10 The weight of the sample at the top right.
- * @param weight11 The weight of the sample at the bottom right.
- *
- * @return The weighted channel, rounded to the nearest whole value.
- *
- * @see pntr_color_bilinear_interpolate()
- *
- * @internal
- */
-static uint8_t _pntr_bilinear_channel(uint8_t sample00, uint8_t sample01, uint8_t sample10, uint8_t sample11, float weight00, float weight01, float weight10, float weight11) {
-    float value = (float)sample00 * weight00 + (float)sample01 * weight01 + (float)sample10 * weight10 + (float)sample11 * weight11 + 0.5f;
-
-    // The rounding can carry the result past the end of the channel, and a weight that is
-    // barely negative can carry it below the start of it.
-    if (value <= 0.0f) {
-        return (uint8_t)0;
-    }
-    if (value >= 255.0f) {
-        return (uint8_t)255;
-    }
-
-    return (uint8_t)value;
-}
-
-/**
  * Bilinear interpolate the given colors, in the sequence below, based on their given 0-1 coordinates.
+ *
+ * The coordinates are clamped to 0-1 and resolved to 256ths, which is fine enough that
+ * the result is within one of the exact interpolation in each channel.
  *
  * The colors appear in the following order:
  *
@@ -8370,18 +8478,7 @@ static uint8_t _pntr_bilinear_channel(uint8_t sample00, uint8_t sample01, uint8_
  */
 
 PNTR_API pntr_color pntr_color_bilinear_interpolate(pntr_color color00, pntr_color color01, pntr_color color10, pntr_color color11, float coordinateX, float coordinateY) {
-    // Weighed once and shared by the four channels, rather than recomputed sixteen times.
-    float weight00 = (1.0f - coordinateX) * (1.0f - coordinateY);
-    float weight01 = (1.0f - coordinateX) * coordinateY;
-    float weight10 = coordinateX * (1.0f - coordinateY);
-    float weight11 = coordinateX * coordinateY;
-
-    return PNTR_NEW_COLOR(
-        _pntr_bilinear_channel(color00.rgba.r, color01.rgba.r, color10.rgba.r, color11.rgba.r, weight00, weight01, weight10, weight11),
-        _pntr_bilinear_channel(color00.rgba.g, color01.rgba.g, color10.rgba.g, color11.rgba.g, weight00, weight01, weight10, weight11),
-        _pntr_bilinear_channel(color00.rgba.b, color01.rgba.b, color10.rgba.b, color11.rgba.b, weight00, weight01, weight10, weight11),
-        _pntr_bilinear_channel(color00.rgba.a, color01.rgba.a, color10.rgba.a, color11.rgba.a, weight00, weight01, weight10, weight11)
-    );
+    return _pntr_color_bilinear_interpolate(color00, color01, color10, color11, _pntr_bilinear_fraction(coordinateX), _pntr_bilinear_fraction(coordinateY));
 }
 
 /**
