@@ -19,3 +19,8 @@ target_link_libraries(pntr_examples PUBLIC
 add_custom_target(pntr_examples_output
     COMMAND pntr_examples
 )
+
+# pntr_tcl, which runs Tcl scripts that draw on an image, from files or stdin.
+add_executable(pntr_tcl_cli pntr_tcl.c)
+set_target_properties(pntr_tcl_cli PROPERTIES OUTPUT_NAME pntr_tcl)
+target_link_libraries(pntr_tcl_cli PUBLIC pntr)
