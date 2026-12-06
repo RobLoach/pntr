@@ -7722,23 +7722,42 @@ PNTR_API void pntr_draw_image_flipped_tint_rec(pntr_image* dst, pntr_image* src,
         return;
     }
 
-    int dstX, dstY;
-    for (int y = 0; y < srcRec.height; y++) {
-        for (int x = 0; x < srcRec.width; x++) {
-            // Determine the destination pixels based on flip parameters
-            if (flipDiagonal) {
-                dstX = flipHorizontal ? srcRec.height - y - 1 : y;
-                dstY = flipVertical ? srcRec.width - x - 1 : x;
-            }
-            else {
-                dstY = flipVertical ? srcRec.height - y - 1 : y;
-                dstX = flipHorizontal ? srcRec.width - x - 1 : x;
-            }
+    // Clipped once up front rather than at every pixel, which also keeps a position near
+    // the end of the int range from overflowing. A diagonal flip swaps the width and height.
+    pntr_rectangle dstRect;
+    if (!_pntr_rectangle_intersect(posX, posY,
+            flipDiagonal ? srcRec.height : srcRec.width,
+            flipDiagonal ? srcRec.width : srcRec.height,
+            dst->clip.x, dst->clip.y, dst->clip.width, dst->clip.height, &dstRect)) {
+        return;
+    }
 
+    // Walks the visible rows of the flipped image. Each one reads a straight run of the
+    // source, a pixel apart, or a row apart when transposed, in either direction.
+    int srcPitch = src->pitch >> 2;
+    int x = dstRect.x - posX;
+    int step = flipDiagonal ? srcPitch : 1;
+    if (flipHorizontal) {
+        step = -step;
+    }
+    for (int y = dstRect.y - posY; y < dstRect.y - posY + dstRect.height; y++) {
+        // Which source pixel lands on the first visible pixel of this row.
+        int srcX, srcY;
+        if (flipDiagonal) {
+            srcX = flipVertical ? srcRec.width - y - 1 : y;
+            srcY = flipHorizontal ? srcRec.height - x - 1 : x;
+        }
+        else {
+            srcX = flipHorizontal ? srcRec.width - x - 1 : x;
+            srcY = flipVertical ? srcRec.height - y - 1 : y;
+        }
+
+        int srcIndex = (srcRec.y + srcY) * srcPitch + srcRec.x + srcX;
+        pntr_color* dstPixel = &PNTR_PIXEL(dst, dstRect.x, posY + y);
+        for (int i = 0; i < dstRect.width; i++) {
             // pntr_color_tint() returns the color untouched when the tint is PNTR_WHITE.
-            pntr_draw_point(dst, posX + dstX, posY + dstY,
-                pntr_color_tint(pntr_image_get_color(src, srcRec.x + x, srcRec.y + y), tint)
-            );
+            pntr_blend_color(dstPixel + i, pntr_color_tint(src->data[srcIndex], tint));
+            srcIndex += step;
         }
     }
 }
