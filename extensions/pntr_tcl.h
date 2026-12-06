@@ -45,7 +45,7 @@
  * | Command | Description |
  * | --- | --- |
  * | `clear color` | Fill the image with a color. |
- * | `pixel x y ?color?` | Draw a pixel, or get its color, like #e62937ff. |
+ * | `pixel x y ?color?` | Draw a pixel, or get its color, like `#e62937ff`. |
  * | `rect x y width height color ?thickness?` | Draw a rectangle outline. |
  * | `fillrect x y width height color` | Draw a filled rectangle. |
  * | `roundrect x y width height radius color ?thickness?` | Draw a rounded rectangle outline. |
