@@ -45,7 +45,7 @@
  * | Command | Description |
  * | --- | --- |
  * | `clear color` | Fill the image with a color. |
- * | `pixel x y color` | Draw a pixel. |
+ * | `pixel x y ?color?` | Draw a pixel, or get its color, like #e62937ff. |
  * | `rect x y width height color ?thickness?` | Draw a rectangle outline. |
  * | `fillrect x y width height color` | Draw a filled rectangle. |
  * | `roundrect x y width height radius color ?thickness?` | Draw a rounded rectangle outline. |
@@ -419,7 +419,16 @@ static TCL_Result _pntr_tcl_clear(TCL* tcl, int argc, const char* argv[], void* 
 static TCL_Result _pntr_tcl_pixel(TCL* tcl, int argc, const char* argv[], void* userdata) {
     int v[2];
     pntr_color color;
-    if (_pntr_tcl_args(tcl, argc, 3, 3, "pixel x y color") != TCL_OK || _pntr_tcl_ints(tcl, argv, 1, 2, v) != TCL_OK || pntr_tcl_get_color(tcl, argv[3], &color) != TCL_OK) {
+    if (_pntr_tcl_args(tcl, argc, 2, 3, "pixel x y ?color?") != TCL_OK || _pntr_tcl_ints(tcl, argv, 1, 2, v) != TCL_OK) {
+        return TCL_ERROR;
+    }
+
+    // Without a color, get it, as hex with the alpha.
+    if (argc == 3) {
+        color = pntr_image_get_color(((pntr_tcl*)userdata)->image, v[0], v[1]);
+        return TCL_SetResultf(tcl, "#%02x%02x%02x%02x", color.rgba.r, color.rgba.g, color.rgba.b, color.rgba.a);
+    }
+    if (pntr_tcl_get_color(tcl, argv[3], &color) != TCL_OK) {
         return TCL_ERROR;
     }
     pntr_draw_point(((pntr_tcl*)userdata)->image, v[0], v[1], color);

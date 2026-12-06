@@ -190,6 +190,12 @@ MODULE(pntr_tcl, {
     IT("assert", {
         pntr_tcl* tcl = test_tcl();
         EQUALS(pntr_tcl_eval(tcl, "pixel 2 3 #ff0000; assert pixel 2 3 #ff0000; assert pixel 2 3 #fe0101 1; assert {1 + 1 == 2}"), true);
+        EQUALS(pntr_tcl_eval(tcl, "pixel 2 3"), true);
+        STREQUALS(pntr_tcl_error(tcl), "#ff0000ff");
+        EQUALS(pntr_tcl_eval(tcl, "pixel 0 0"), true);
+        STREQUALS(pntr_tcl_error(tcl), "#000000ff");
+        EQUALS(pntr_tcl_eval(tcl, "pixel 999 999"), true);
+        STREQUALS(pntr_tcl_error(tcl), "#00000000");
         EQUALS(pntr_tcl_eval(tcl, "assert pixel 2 3 white"), false);
         STREQUALS(pntr_tcl_error(tcl), "pixel 2 3 is #ff0000ff, not white");
         EQUALS(pntr_tcl_eval(tcl, "assert pixel 40 3 white"), false);
