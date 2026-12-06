@@ -4463,10 +4463,45 @@ PNTR_API void pntr_draw_rectangle_rounded(pntr_image* dst, int x, int y, int wid
     // Each corner sweeps a quarter turn, clockwise, from the straight edge before it to
     // the straight edge after it. The sweep is half-open, so it stops one step short of
     // that second edge, whose own first pixel sits where the sweep would have ended.
-    pntr_draw_arc(dst, _pntr_add_clamped(x, topLeftRadius), _pntr_add_clamped(y, topLeftRadius), (float)topLeftRadius, 180.0f, 270.0f, topLeftRadius * 2, color); // Top Left
-    pntr_draw_arc(dst, right - topRightRadius, _pntr_add_clamped(y, topRightRadius), (float)topRightRadius, 270.0f, 360.0f, topRightRadius * 2, color); // Top Right
-    pntr_draw_arc(dst, right - bottomRightRadius, bottom - bottomRightRadius, (float)bottomRightRadius, 0.0f, 90.0f, bottomRightRadius * 2, color); // Bottom Right
-    pntr_draw_arc(dst, _pntr_add_clamped(x, bottomLeftRadius), bottom - bottomLeftRadius, (float)bottomLeftRadius, 90.0f, 180.0f, bottomLeftRadius * 2, color); // Bottom Left
+    //
+    // The points are found once per radius, from 0 to 90 inclusive, and mirrored into each
+    // corner with that radius, which is exact for a whole pixel offset. A mirrored sweep
+    // runs backwards, so the bottom left and top right corners skip the first point
+    // rather than the last.
+    int radii[4] = {bottomRightRadius, bottomLeftRadius, topLeftRadius, topRightRadius};
+    int signX[4] = {1, -1, -1, 1};
+    int signY[4] = {1, 1, -1, -1};
+    int centerX[4] = {right - bottomRightRadius, _pntr_add_clamped(x, bottomLeftRadius), _pntr_add_clamped(x, topLeftRadius), right - topRightRadius};
+    int centerY[4] = {bottom - bottomRightRadius, bottom - bottomLeftRadius, _pntr_add_clamped(y, topLeftRadius), _pntr_add_clamped(y, topRightRadius)};
+    for (int corner = 0; corner < 4; corner++) {
+        int radius = radii[corner];
+        bool done = false;
+        for (int previous = 0; previous < corner; previous++) {
+            done = done || radii[previous] == radius;
+        }
+        if (done) {
+            continue;
+        }
+
+        // A corner without a radius is the single pixel where its edges meet.
+        int segments = (radius > 0) ? radius * 2 : 1;
+        float stepAngle = (PNTR_PI / 2.0f) / (float)segments;
+        for (int i = 0; i <= segments; i++) {
+            int offsetX = 0;
+            int offsetY = 0;
+            if (radius > 0) {
+                _pntr_arc_point((float)radius, (float)i * stepAngle, &offsetX, &offsetY);
+            }
+
+            for (int other = corner; other < 4; other++) {
+                bool backwards = (other % 2) == 1;
+                if (radii[other] != radius || (backwards ? i == 0 : i == segments)) {
+                    continue;
+                }
+                pntr_draw_point(dst, _pntr_add_clamped(centerX[other], signX[other] * offsetX), _pntr_add_clamped(centerY[other], signY[other] * offsetY), color);
+            }
+        }
+    }
 }
 
 /**
