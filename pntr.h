@@ -1865,8 +1865,11 @@ PNTR_API void pntr_blend_color(pntr_color* dst, pntr_color src) {
  * @internal
  */
 static void _pntr_arc_point(float radius, float angle, int* offsetX, int* offsetY) {
+    // Clamped, so a huge radius can't overflow the casts below. It's off the image either way.
     float x = radius * PNTR_COSF(angle);
     float y = radius * PNTR_SINF(angle);
+    x = PNTR_MAX(PNTR_MIN(x, 1.0e9f), -1.0e9f);
+    y = PNTR_MAX(PNTR_MIN(y, 1.0e9f), -1.0e9f);
     int nearX = (x >= 0.0f) ? (int)(x + 0.5f) : -(int)(-x + 0.5f);
     int nearY = (y >= 0.0f) ? (int)(y + 0.5f) : -(int)(-y + 0.5f);
     int innerX = (int)x;
