@@ -513,8 +513,9 @@ MICROTCL_API void* TCL_GetUserData(TCL* tcl);
  * - MICROTCL_NO_FLOAT: Whole numbers only. `expr` treats 1.5 as a string, and TCL_GetDouble(),
  *   TCL_GetFloat(), TCL_SetDouble(), TCL_SetFloat() and MICROTCL_STRTOD aren't needed.
  * - MICROTCL_NO_STRING: Leave out the `string` command.
- * - MICROTCL_NO_LISTS: Leave out the list commands: `concat`, `join`, `lappend`, `lindex`,
- *   `list`, `llength`, `lrange` and `split`. TCL_SplitList() and TCL_Merge() stay.
+ * - MICROTCL_NO_LISTS: Leave out the list commands: `concat`, `join`, `lappend`, `lassign`,
+ *   `lindex`, `list`, `llength`, `lrange` and `split`. TCL_SplitList() and TCL_Merge() stay.
+ * - MICROTCL_NO_FORMAT: Leave out the `format` command.
  *
  * \see TCL_Init()
  */
@@ -769,6 +770,35 @@ static char* MicroTCL_StringTake(MicroTCL_String* string) {
     string->length = 0;
     string->capacity = 0;
     return data;
+}
+
+/* Appends a Unicode character as UTF-8, or U+FFFD when it isn't one. */
+static int MicroTCL_StringAppendUtf8(MicroTCL_String* string, unsigned long code) {
+    char bytes[4];
+    size_t length = 0;
+    if (code > 0x10FFFF) {
+        code = 0xFFFD;
+    }
+    if (code < 0x80) {
+        bytes[length++] = (char)code;
+    }
+    else if (code < 0x800) {
+        bytes[length++] = (char)(0xC0 | (code >> 6));
+    }
+    else if (code < 0x10000) {
+        bytes[length++] = (char)(0xE0 | (code >> 12));
+    }
+    else {
+        bytes[length++] = (char)(0xF0 | (code >> 18));
+        bytes[length++] = (char)(0x80 | ((code >> 12) & 0x3F));
+    }
+    if (code >= 0x800) {
+        bytes[length++] = (char)(0x80 | ((code >> 6) & 0x3F));
+    }
+    if (code >= 0x80) {
+        bytes[length++] = (char)(0x80 | (code & 0x3F));
+    }
+    return MicroTCL_StringAppend(string, bytes, length);
 }
 
 /* Results */
@@ -1096,18 +1126,8 @@ static int MicroTCL_Backslash(const char** text, MicroTCL_String* out) {
                 c = 'u';
                 break;
             }
-            // UTF-8
             *text = p;
-            if (code < 0x80) {
-                return MicroTCL_StringAppendChar(out, (char)code);
-            }
-            if (code < 0x800) {
-                return MicroTCL_StringAppendChar(out, (char)(0xC0 | (code >> 6))) &&
-                    MicroTCL_StringAppendChar(out, (char)(0x80 | (code & 0x3F)));
-            }
-            return MicroTCL_StringAppendChar(out, (char)(0xE0 | (code >> 12))) &&
-                MicroTCL_StringAppendChar(out, (char)(0x80 | ((code >> 6) & 0x3F))) &&
-                MicroTCL_StringAppendChar(out, (char)(0x80 | (code & 0x3F)));
+            return MicroTCL_StringAppendUtf8(out, code);
         default:
             if (c >= '0' && c <= '7') {
                 while (digits < 3 && *p >= '0' && *p <= '7') {
@@ -3490,6 +3510,381 @@ static TCL_Result MicroTCL_CmdPuts(TCL* tcl, int argc, const char* argv[], void*
     return TCL_SetResult(tcl, "");
 }
 
+#ifndef MICROTCL_NO_FORMAT
+/* Commands: format */
+
+typedef struct MicroTCL_FormatSpec {
+    int left;
+    int plus;
+    int space;
+    int zero;
+    int alternate;
+    int width;
+    int precision; /* -1 when there isn't one. */
+    char size; /* 'h' for 16 bits, 'l' for 64 bits, or 0 for 32 bits. */
+} MicroTCL_FormatSpec;
+
+static int MicroTCL_StringAppendRepeat(MicroTCL_String* string, char c, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        if (!MicroTCL_StringAppendChar(string, c)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/*
+ * Appends the prefix, the zeros and then the text, padded to the field width in characters.
+ * Like Tcl, the 0 flag pads whole numbers with zeros after their sign, and pads other text with
+ * zeros on whichever side the spaces would go.
+ */
+static int MicroTCL_FormatField(MicroTCL_String* out, const MicroTCL_FormatSpec* spec, const char* prefix, size_t zeros, const char* text, size_t length, int isInt) {
+    size_t prefixLength = MICROTCL_STRLEN(prefix);
+    size_t count = prefixLength + zeros;
+    for (size_t i = 0; i < length; i++) {
+        count += ((unsigned char)text[i] & 0xC0) != 0x80;
+    }
+    size_t padding = ((size_t)spec->width > count) ? (size_t)spec->width - count : 0;
+    char pad = ' ';
+    if (spec->zero && !isInt) {
+        pad = '0';
+    }
+    else if (spec->zero && spec->precision < 0) {
+        zeros += padding;
+        padding = 0;
+    }
+    if (!MicroTCL_StringReserve(out, prefixLength + zeros + length + padding)) {
+        return 0;
+    }
+    return (spec->left || MicroTCL_StringAppendRepeat(out, pad, padding)) &&
+        MicroTCL_StringAppend(out, prefix, prefixLength) &&
+        MicroTCL_StringAppendRepeat(out, '0', zeros) &&
+        MicroTCL_StringAppend(out, text, length) &&
+        (!spec->left || MicroTCL_StringAppendRepeat(out, pad, padding));
+}
+
+/* Formats a whole number, which Tcl wraps to 32 bits, or to 16 bits with h, or 64 bits with l. */
+static int MicroTCL_FormatInt(MicroTCL_String* out, const MicroTCL_FormatSpec* spec, char conversion, long long value) {
+    int isSigned = conversion == 'd' || conversion == 'i';
+    unsigned long long magnitude = (unsigned long long)value;
+    int negative = 0;
+    if (spec->size != 'l') {
+        unsigned long long mask = (spec->size == 'h') ? 0xFFFFULL : 0xFFFFFFFFULL;
+        magnitude &= mask;
+        if (isSigned && (magnitude & ~(mask >> 1)) != 0) {
+            negative = 1;
+            magnitude = mask - magnitude + 1;
+        }
+    }
+    else if (isSigned && value < 0) {
+        negative = 1;
+        magnitude = 0ULL - magnitude;
+    }
+
+    unsigned long long base = 10;
+    const char* prefix = negative ? "-" : (isSigned && spec->plus) ? "+" : (isSigned && spec->space) ? " " : "";
+    if (conversion == 'o') {
+        base = 8;
+        prefix = (spec->alternate && magnitude != 0) ? "0o" : "";
+    }
+    else if (conversion == 'x' || conversion == 'X') {
+        base = 16;
+        prefix = (spec->alternate && magnitude != 0) ? ((conversion == 'X') ? "0X" : "0x") : "";
+    }
+    else if (conversion == 'p') {
+        base = 16;
+        prefix = "0x";
+    }
+    else if (conversion == 'b') {
+        base = 2;
+        prefix = (spec->alternate && magnitude != 0) ? "0b" : "";
+    }
+
+    const char* set = (conversion == 'X') ? "0123456789ABCDEF" : "0123456789abcdef";
+    char digits[64];
+    size_t length = 0;
+    do {
+        digits[sizeof(digits) - ++length] = set[magnitude % base];
+        magnitude /= base;
+    } while (magnitude != 0);
+    size_t zeros = ((size_t)spec->precision > length && spec->precision > 0) ? (size_t)spec->precision - length : 0;
+    return MicroTCL_FormatField(out, spec, prefix, zeros, digits + sizeof(digits) - length, length, 1);
+}
+
+#ifndef MICROTCL_NO_FLOAT
+/* Formats a floating-point number through MICROTCL_VSNPRINTF, which handles every flag. */
+static int MicroTCL_FormatFloat(MicroTCL_String* out, const MicroTCL_FormatSpec* spec, char conversion, double value) {
+    char format[12];
+    size_t i = 0;
+    format[i++] = '%';
+    if (spec->left) {
+        format[i++] = '-';
+    }
+    if (spec->plus) {
+        format[i++] = '+';
+    }
+    if (spec->space) {
+        format[i++] = ' ';
+    }
+    if (spec->zero) {
+        format[i++] = '0';
+    }
+    if (spec->alternate) {
+        format[i++] = '#';
+    }
+    format[i++] = '*';
+    format[i++] = '.';
+    format[i++] = '*';
+    format[i++] = conversion;
+    format[i] = '\0';
+    int length = MicroTCL_Format(NULL, 0, format, spec->width, spec->precision, value);
+    if (length < 0 || !MicroTCL_StringReserve(out, (size_t)length)) {
+        return 0;
+    }
+    MicroTCL_Format(out->data + out->length, (size_t)length + 1, format, spec->width, spec->precision, value);
+    out->length += (size_t)length;
+    return 1;
+}
+
+#endif
+
+/* Reads a field width or precision, which can't be larger than an int. */
+static int MicroTCL_FormatNumber(const char** p, int* value) {
+    *value = 0;
+    while (MicroTCL_IsDigit(**p)) {
+        if (*value > (0x7FFFFFFF - 9) / 10) {
+            return 0;
+        }
+        *value = *value * 10 + (**p - '0');
+        (*p)++;
+    }
+    return 1;
+}
+
+static TCL_Result MicroTCL_CmdFormat(TCL* tcl, int argc, const char* argv[], void* userdata) {
+    (void)userdata;
+    if (argc < 2) {
+        return MicroTCL_WrongArgs(tcl, "format formatString ?arg ...?");
+    }
+    MicroTCL_String out = {NULL, 0, 0};
+    TCL_Result result = TCL_OK;
+    int next = 2;
+    int positional = -1; /* Whether conversions use %n$, which can't be mixed with plain ones. */
+    const char* p = argv[1];
+    while (*p != '\0' && result == TCL_OK) {
+        if (*p != '%' || p[1] == '%') {
+            const char* start = p;
+            p += (*p == '%') ? 2 : 1;
+            while (*p != '\0' && *p != '%') {
+                p++;
+            }
+            size_t length = (size_t)(p - start) - (*start == '%');
+            if (!MicroTCL_StringAppend(&out, start + (*start == '%'), length)) {
+                result = MicroTCL_OutOfMemory(tcl);
+            }
+            continue;
+        }
+        p++;
+
+        // An XPG position, like %2$s.
+        const char* digits = p;
+        int number = 0;
+        if (!MicroTCL_FormatNumber(&p, &number)) {
+            result = TCL_Error(tcl, "field width or precision too large");
+            break;
+        }
+        int isPosition = p != digits && *p == '$';
+        if (positional == (isPosition ? 0 : 1)) {
+            result = TCL_Error(tcl, "cannot mix \"%%\" and \"%%n$\" conversion specifiers");
+            break;
+        }
+        positional = isPosition;
+        if (isPosition) {
+            if (number < 1 || number > argc - 2) {
+                result = TCL_Error(tcl, "\"%%n$\" argument index out of range");
+                break;
+            }
+            next = number + 1;
+            p++;
+        }
+        else {
+            p = digits;
+        }
+
+        MicroTCL_FormatSpec spec = {0, 0, 0, 0, 0, 0, -1, 0};
+        for (;; p++) {
+            if (*p == '-') {
+                spec.left = 1;
+            }
+            else if (*p == '+') {
+                spec.plus = 1;
+            }
+            else if (*p == ' ') {
+                spec.space = 1;
+            }
+            else if (*p == '0') {
+                spec.zero = 1;
+            }
+            else if (*p == '#') {
+                spec.alternate = 1;
+            }
+            else {
+                break;
+            }
+        }
+
+        long long star = 0;
+        int ok = 1;
+        if (*p == '*') {
+            p++;
+            if (next >= argc) {
+                result = TCL_Error(tcl, "not enough arguments for all format specifiers");
+                break;
+            }
+            if (TCL_GetInt(tcl, argv[next++], &star) != TCL_OK) {
+                result = TCL_ERROR;
+                break;
+            }
+            ok = star >= -0x7FFFFFFF && star <= 0x7FFFFFFF;
+            spec.left |= star < 0;
+            spec.width = ok ? (int)((star < 0) ? -star : star) : 0;
+        }
+        else {
+            ok = MicroTCL_FormatNumber(&p, &spec.width);
+        }
+        if (ok && *p == '.') {
+            p++;
+            if (*p == '*') {
+                p++;
+                if (next >= argc) {
+                    result = TCL_Error(tcl, "not enough arguments for all format specifiers");
+                    break;
+                }
+                if (TCL_GetInt(tcl, argv[next++], &star) != TCL_OK) {
+                    result = TCL_ERROR;
+                    break;
+                }
+                ok = star <= 0x7FFFFFFF;
+                spec.precision = (star < 0) ? 0 : (int)star;
+            }
+            else {
+                ok = MicroTCL_FormatNumber(&p, &spec.precision);
+            }
+        }
+        if (!ok) {
+            result = TCL_Error(tcl, "field width or precision too large");
+            break;
+        }
+
+        if (*p == 'h') {
+            spec.size = 'h';
+            p++;
+        }
+        else if (*p == 'l' || *p == 'L' || *p == 'q' || *p == 'j' || *p == 'z' || *p == 't') {
+            spec.size = 'l';
+            p += (p[0] == 'l' && p[1] == 'l') ? 2 : 1;
+        }
+
+        if (next >= argc) {
+            result = TCL_Error(tcl, "not enough arguments for all format specifiers");
+            break;
+        }
+        const char* arg = argv[next++];
+        char conversion = *p;
+        long long value = 0;
+        switch (conversion) {
+            case '\0':
+                result = TCL_Error(tcl, "format string ended in middle of field specifier");
+                break;
+            case 'd':
+            case 'i':
+            case 'u':
+            case 'o':
+            case 'x':
+            case 'X':
+            case 'b':
+            case 'p':
+                if (TCL_GetInt(tcl, arg, &value) != TCL_OK) {
+                    result = TCL_ERROR;
+                    break;
+                }
+                if (conversion == 'p') {
+                    spec.size = 'l';
+                }
+                if (!MicroTCL_FormatInt(&out, &spec, conversion, value)) {
+                    result = MicroTCL_OutOfMemory(tcl);
+                }
+                break;
+            case 'c': {
+                if (TCL_GetInt(tcl, arg, &value) != TCL_OK) {
+                    result = TCL_ERROR;
+                    break;
+                }
+                MicroTCL_String character = {NULL, 0, 0};
+                spec.precision = -1;
+                if (!MicroTCL_StringAppendUtf8(&character, (value < 0) ? 0xFFFD : (unsigned long)((value > 0x10FFFF) ? 0xFFFD : value)) ||
+                    !MicroTCL_FormatField(&out, &spec, "", 0, character.data, character.length, 0)) {
+                    result = MicroTCL_OutOfMemory(tcl);
+                }
+                MicroTCL_StringFree(&character);
+                break;
+            }
+            case 's': {
+                // The precision is the most characters to use.
+                size_t length = 0;
+                size_t count = 0;
+                while (arg[length] != '\0') {
+                    if (((unsigned char)arg[length] & 0xC0) != 0x80 && spec.precision >= 0 && count++ == (size_t)spec.precision) {
+                        break;
+                    }
+                    length++;
+                }
+                if (!MicroTCL_FormatField(&out, &spec, "", 0, arg, length, 0)) {
+                    result = MicroTCL_OutOfMemory(tcl);
+                }
+                break;
+            }
+#ifndef MICROTCL_NO_FLOAT
+            case 'f':
+            case 'e':
+            case 'E':
+            case 'g':
+            case 'G':
+            case 'a':
+            case 'A': {
+                double real = 0.0;
+                if (TCL_GetDouble(tcl, arg, &real) != TCL_OK) {
+                    result = TCL_ERROR;
+                    break;
+                }
+                if (!MicroTCL_FormatFloat(&out, &spec, conversion, real)) {
+                    result = MicroTCL_OutOfMemory(tcl);
+                }
+                break;
+            }
+#endif
+            default: {
+                int length = 1;
+                while (((unsigned char)p[length] & 0xC0) == 0x80) {
+                    length++;
+                }
+                result = TCL_Error(tcl, "bad field specifier \"%.*s\"", length, p);
+                break;
+            }
+        }
+        if (conversion != '\0') {
+            p++;
+        }
+    }
+    if (result == TCL_OK) {
+        result = MicroTCL_SetResultLength(tcl, MicroTCL_StringText(&out), out.length);
+    }
+    MicroTCL_StringFree(&out);
+    return result;
+}
+
+#endif
+
 #ifndef MICROTCL_NO_LISTS
 /* Commands: Lists */
 
@@ -3554,6 +3949,29 @@ static TCL_Result MicroTCL_CmdLrange(TCL* tcl, int argc, const char* argv[], voi
         first = (first < 0) ? 0 : first;
         last = (last >= count) ? count - 1 : last;
         result = (first > last) ? TCL_SetResult(tcl, "") : MicroTCL_SetResultList(tcl, (int)(last - first + 1), (const char* const*)items + first);
+    }
+    MICROTCL_FREE(items);
+    return result;
+}
+
+static TCL_Result MicroTCL_CmdLassign(TCL* tcl, int argc, const char* argv[], void* userdata) {
+    (void)userdata;
+    if (argc < 2) {
+        return MicroTCL_WrongArgs(tcl, "lassign list ?varName ...?");
+    }
+    int count = 0;
+    char** items = TCL_SplitList(tcl, argv[1], &count);
+    if (items == NULL) {
+        return TCL_ERROR;
+    }
+    // Variables past the end of the list are set to "", and the elements left over are the result.
+    TCL_Result result = TCL_OK;
+    int i = 0;
+    for (; i < argc - 2 && result == TCL_OK; i++) {
+        result = TCL_SetVar(tcl, argv[i + 2], (i < count) ? items[i] : "");
+    }
+    if (result == TCL_OK) {
+        result = (i < count) ? MicroTCL_SetResultList(tcl, count - i, (const char* const*)items + i) : TCL_SetResult(tcl, "");
     }
     MICROTCL_FREE(items);
     return result;
@@ -3870,6 +4288,9 @@ MICROTCL_API TCL* TCL_Init(void) {
         {"expr", MicroTCL_CmdExpr},
         {"for", MicroTCL_CmdFor},
         {"foreach", MicroTCL_CmdForeach},
+#ifndef MICROTCL_NO_FORMAT
+        {"format", MicroTCL_CmdFormat},
+#endif
         {"global", MicroTCL_CmdGlobal},
         {"if", MicroTCL_CmdIf},
         {"incr", MicroTCL_CmdIncr},
@@ -3879,6 +4300,9 @@ MICROTCL_API TCL* TCL_Init(void) {
 #endif
 #ifndef MICROTCL_NO_LISTS
         {"lappend", MicroTCL_CmdLappend},
+#endif
+#ifndef MICROTCL_NO_LISTS
+        {"lassign", MicroTCL_CmdLassign},
 #endif
 #ifndef MICROTCL_NO_LISTS
         {"lindex", MicroTCL_CmdLindex},

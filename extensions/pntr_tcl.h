@@ -73,6 +73,7 @@
  * | `assert pixel x y color ?tolerance?` | Fail unless the pixel is the color. |
  * | `ignore x y width height`, `ignore none` | Have `assert image` ignore an area, like a clock, or stop ignoring them. |
  * | `source file` | Run another script, relative to the one running. |
+ * | `puts ?-nonewline? text` | Print text, through PNTR_TCL_PUTS. |
  *
  * Colors are names like `red`, or hex like `#ff0000` and `#ff000080`. The tolerance is how far
  * each color channel may be from the expected one. With pntr_tcl::update set, `assert image`
@@ -86,6 +87,8 @@
  * - PNTR_TCL_MICROTCL_H: The path to MicroTCL.h. Defaults to the one in pntr's external directory.
  * - PNTR_TCL_NO_MICROTCL_IMPLEMENTATION: Don't add MicroTCL's implementation, when it's elsewhere.
  * - PNTR_TCL_MAX_IGNORED: The most areas that `assert image` can ignore. Defaults to 16.
+ * - PNTR_TCL_PUTS(tcl, text, length): Where `puts` writes, given the pntr_tcl. Defaults to stdout,
+ *   or nowhere with PNTR_NO_STDIO.
  *
  * @see https://github.com/RobLoach/MicroTCL
  */
@@ -226,6 +229,18 @@ PNTR_API TCL_Result pntr_tcl_get_int(TCL* tcl, const char* text, int* value);
 
 #include <string.h> // strcmp(), strlen(), memcpy()
 
+#ifndef PNTR_TCL_PUTS
+    #ifdef PNTR_NO_STDIO
+        #define PNTR_TCL_PUTS(tcl, text, length) ((void)(tcl), (void)(text), (void)(length))
+    #else
+        #include <stdio.h> // fwrite()
+        /**
+         * Where `puts` writes, given the pntr_tcl, the text and its length. Defaults to stdout.
+         */
+        #define PNTR_TCL_PUTS(tcl, text, length) ((void)(tcl), fwrite((text), 1, (length), stdout))
+    #endif
+#endif
+
 // Sine and cosine for arcs, from pntr when its implementation is here, or math.h otherwise.
 #if defined(PNTR_SINF) && defined(PNTR_COSF)
     #define PNTR_TCL_SINF PNTR_SINF
@@ -248,6 +263,14 @@ extern "C" {
 
 PNTR_API pntr_tcl* pntr_tcl_get(TCL* tcl) {
     return (pntr_tcl*)TCL_GetUserData(tcl);
+}
+
+/**
+ * Writes the output of `puts` through PNTR_TCL_PUTS.
+ */
+static void _pntr_tcl_puts(TCL* tcl, const char* text, size_t length, void* userdata) {
+    (void)tcl;
+    PNTR_TCL_PUTS((pntr_tcl*)userdata, text, length);
 }
 
 /**
@@ -1023,6 +1046,7 @@ PNTR_API pntr_tcl* pntr_load_tcl(pntr_image* image) {
         return NULL;
     }
     TCL_SetUserData(state->tcl, state);
+    TCL_SetOutput(state->tcl, _pntr_tcl_puts, state);
 
     static const struct {
         const char* name;

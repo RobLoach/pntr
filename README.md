@@ -353,7 +353,7 @@ pntr_tcl --size=200x200 face.tcl
 printf 'clear red\nscreenshot red.png\n' | pntr_tcl
 ```
 
-Add your own commands with MicroTCL's `TCL_CreateCommand()`, and get the `pntr_tcl` back in them with `pntr_tcl_get()`.
+Add your own commands with MicroTCL's `TCL_CreateCommand()`, and get the `pntr_tcl` back in them with `pntr_tcl_get()`. Define `PNTR_TCL_PUTS(tcl, text, length)` to send what `puts` prints somewhere other than stdout.
 
 ## Development
 

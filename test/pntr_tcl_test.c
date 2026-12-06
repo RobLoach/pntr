@@ -7,6 +7,20 @@
 #define PNTR_IMPLEMENTATION
 #include "../pntr.h"
 
+#include "../extensions/pntr_tcl.h"
+
+// Capture what `puts` writes.
+static char test_output[64];
+static size_t test_output_length = 0;
+static void test_puts(pntr_tcl* tcl, const char* text, size_t length) {
+    (void)tcl;
+    for (size_t i = 0; i < length && test_output_length + 1 < sizeof(test_output); i++) {
+        test_output[test_output_length++] = text[i];
+    }
+    test_output[test_output_length] = '\0';
+}
+
+#define PNTR_TCL_PUTS(tcl, text, length) test_puts((tcl), (text), (length))
 #define PNTR_TCL_IMPLEMENTATION
 #include "../extensions/pntr_tcl.h"
 
@@ -242,6 +256,13 @@ MODULE(pntr_tcl, {
         EQUALS(TCL_CreateCommand(tcl->tcl, "width", test_width, NULL, NULL), 1);
         EQUALS(pntr_tcl_eval(tcl, "expr {[width] * 2}"), true);
         STREQUALS(pntr_tcl_error(tcl), "64");
+        test_unload(tcl);
+    });
+
+    IT("puts, through PNTR_TCL_PUTS", {
+        pntr_tcl* tcl = pntr_load_tcl(pntr_gen_image_color(32, 16, PNTR_BLACK));
+        EQUALS(pntr_tcl_eval(tcl, "lassign [size] w h; puts -nonewline [format \"%dx%d\" $w $h]; puts !"), true);
+        STREQUALS(test_output, "32x16!\n");
         test_unload(tcl);
     });
 
