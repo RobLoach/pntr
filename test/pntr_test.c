@@ -5152,8 +5152,9 @@ MODULE(pntr, {
 
         IT("pntr_draw_arc() mirrors a full circle", {
             // A full turn from 0 finds the first quarter's points and mirrors the rest. The
-            // translucent color shows a mirrored point drawn twice, or not at all.
-            pntr_color color = pntr_new_color(255, 0, 0, 100);
+            // translucent color shows a mirrored point drawn twice, or not at all. Without
+            // blending, a translucent color isn't drawn, so opaque stands in for it there.
+            pntr_color color = pntr_alphablend() ? pntr_new_color(255, 0, 0, 100) : PNTR_RED;
             int counts[4] = {0, 6, 7, 64};
             for (int radius = 1; radius <= 100; radius++) {
                 for (int count = 0; count < 4; count++) {
