@@ -1785,6 +1785,47 @@ PNTR_API pntr_image* pntr_image_copy(pntr_image* image) {
     return newImage;
 }
 
+#ifndef PNTR_NO_ALPHABLEND
+/**
+ * Blends a source that is neither opaque nor fully transparent into the destination.
+ *
+ * @details Kept apart from pntr_blend_color() so that its opaque case stays small enough
+ * to inline into every caller.
+ *
+ * @internal
+ */
+static void _pntr_blend_color_translucent(pntr_color* dst, pntr_color src) {
+    // Blending onto a fully transparent destination is just the source. Letting it fall
+    // through to the math below would report an alpha of src.a + 1, since there is no
+    // destination contribution to absorb the excess from the shift.
+    if (dst->rgba.a == 0) {
+        *dst = src;
+        return;
+    }
+
+    unsigned int alpha = (unsigned int)src.rgba.a + 1;     // We are shifting by 8 (dividing by 256), so we need to take that excess into account
+
+    // An opaque destination stays opaque, and dividing by a constant is far cheaper than
+    // dividing by its alpha.
+    if (dst->rgba.a == 255) {
+        unsigned int opaqueAlpha = 255 * (256 - alpha);
+        dst->rgba.r = (unsigned char)((((unsigned int)src.rgba.r * alpha * 256 + (unsigned int)dst->rgba.r * opaqueAlpha) / 255) >> 8);
+        dst->rgba.g = (unsigned char)((((unsigned int)src.rgba.g * alpha * 256 + (unsigned int)dst->rgba.g * opaqueAlpha) / 255) >> 8);
+        dst->rgba.b = (unsigned char)((((unsigned int)src.rgba.b * alpha * 256 + (unsigned int)dst->rgba.b * opaqueAlpha) / 255) >> 8);
+        return;
+    }
+
+    unsigned int dstAlpha = (unsigned int)dst->rgba.a * (256 - alpha);
+    dst->rgba.a = (unsigned char)((alpha * 256 + dstAlpha) >> 8);
+
+    if (dst->rgba.a > 0) {
+        dst->rgba.r = (unsigned char)((((unsigned int)src.rgba.r * alpha * 256 + (unsigned int)dst->rgba.r * dstAlpha) / dst->rgba.a) >> 8);
+        dst->rgba.g = (unsigned char)((((unsigned int)src.rgba.g * alpha * 256 + (unsigned int)dst->rgba.g * dstAlpha) / dst->rgba.a) >> 8);
+        dst->rgba.b = (unsigned char)((((unsigned int)src.rgba.b * alpha * 256 + (unsigned int)dst->rgba.b * dstAlpha) / dst->rgba.a) >> 8);
+    }
+}
+#endif
+
 /**
  * Alpha blend the source color into the destination color.
  *
@@ -1805,26 +1846,8 @@ PNTR_API void pntr_blend_color(pntr_color* dst, pntr_color src) {
         return;
     }
     #ifndef PNTR_NO_ALPHABLEND
-        if (src.rgba.a == 0) {
-            return;
-        }
-
-        // Blending onto a fully transparent destination is just the source. Letting it fall
-        // through to the math below would report an alpha of src.a + 1, since there is no
-        // destination contribution to absorb the excess from the shift.
-        if (dst->rgba.a == 0) {
-            *dst = src;
-            return;
-        }
-
-        unsigned int alpha = (unsigned int)src.rgba.a + 1;     // We are shifting by 8 (dividing by 256), so we need to take that excess into account
-        unsigned int dstAlpha = (unsigned int)dst->rgba.a * (256 - alpha);
-        dst->rgba.a = (unsigned char)((alpha * 256 + dstAlpha) >> 8);
-
-        if (dst->rgba.a > 0) {
-            dst->rgba.r = (unsigned char)((((unsigned int)src.rgba.r * alpha * 256 + (unsigned int)dst->rgba.r * dstAlpha) / dst->rgba.a) >> 8);
-            dst->rgba.g = (unsigned char)((((unsigned int)src.rgba.g * alpha * 256 + (unsigned int)dst->rgba.g * dstAlpha) / dst->rgba.a) >> 8);
-            dst->rgba.b = (unsigned char)((((unsigned int)src.rgba.b * alpha * 256 + (unsigned int)dst->rgba.b * dstAlpha) / dst->rgba.a) >> 8);
+        if (src.rgba.a != 0) {
+            _pntr_blend_color_translucent(dst, src);
         }
     #endif
 }
