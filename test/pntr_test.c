@@ -5110,6 +5110,39 @@ MODULE(pntr, {
             pntr_unload_image(image);
         });
 
+        IT("pntr_draw_arc() and pntr_draw_arc_thick() reach as far as pntr_draw_circle()", {
+            pntr_image* circle = pntr_test_canvas(16, 16);
+            pntr_image* arc = pntr_test_canvas(16, 16);
+            NEQUALS(circle, NULL);
+            NEQUALS(arc, NULL);
+            pntr_draw_circle(circle, 8, 8, 4, PNTR_RED);
+            pntr_rectangle circleBounds = pntr_test_painted_bounds(circle, PNTR_TEST_BACKGROUND);
+
+            // Arc points used to be truncated towards the center, so with the approximated
+            // cosine, a radius of 4 only reached 3 pixels out.
+            pntr_draw_arc(arc, 8, 8, 4.0f, 0.0f, 360.0f, 64, PNTR_RED);
+            pntr_rectangle arcBounds = pntr_test_painted_bounds(arc, PNTR_TEST_BACKGROUND);
+            RECTEQUALS(arcBounds, circleBounds);
+
+            // The points stay inside the disc of the same radius, which is what
+            // pntr_draw_rectangle_rounded_fill() fills under pntr_draw_rectangle_rounded().
+            for (int y = 0; y < 16; y++) {
+                for (int x = 0; x < 16; x++) {
+                    if (pntr_test_painted(arc, x, y)) {
+                        LESSEREQ((x - 8) * (x - 8) + (y - 8) * (y - 8), 16);
+                    }
+                }
+            }
+
+            pntr_clear_background(arc, PNTR_TEST_BACKGROUND);
+            pntr_draw_arc_thick(arc, 8, 8, 4.0f, 0.0f, 360.0f, 64, 1, PNTR_RED);
+            arcBounds = pntr_test_painted_bounds(arc, PNTR_TEST_BACKGROUND);
+            RECTEQUALS(arcBounds, circleBounds);
+
+            pntr_unload_image(circle);
+            pntr_unload_image(arc);
+        });
+
         IT("pntr_draw_arc_thick() closes a full circle", {
             pntr_image* image = pntr_test_canvas(60, 60);
             NEQUALS(image, NULL);

@@ -1853,6 +1853,46 @@ PNTR_API void pntr_blend_color(pntr_color* dst, pntr_color src) {
  *
  * @internal
  */
+/**
+ * Finds the pixel for a point on an arc, as an offset from the arc's center.
+ *
+ * The nearest pixel is used when it's inside the disc of the same radius, which is what
+ * pntr_draw_rectangle_rounded_fill() fills, so an outline never pokes out of its fill.
+ * Otherwise the nearest pixel that is inside it is used. Truncating instead pulled every
+ * point towards the center, and with the approximated sine and cosine, an arc with a radius
+ * of 4 reached only 3 pixels out.
+ *
+ * @internal
+ */
+static void _pntr_arc_point(float radius, float angle, int* offsetX, int* offsetY) {
+    float x = radius * PNTR_COSF(angle);
+    float y = radius * PNTR_SINF(angle);
+    int nearX = (x >= 0.0f) ? (int)(x + 0.5f) : -(int)(-x + 0.5f);
+    int nearY = (y >= 0.0f) ? (int)(y + 0.5f) : -(int)(-y + 0.5f);
+    int innerX = (int)x;
+    int innerY = (int)y;
+
+    // The truncated point is always inside the disc, so it's the fallback.
+    int candidates[4][2] = {{nearX, nearY}, {nearX, innerY}, {innerX, nearY}, {innerX, innerY}};
+    float limit = radius * radius + 0.01f;
+    float best = -1.0f;
+    *offsetX = innerX;
+    *offsetY = innerY;
+    for (int i = 0; i < 4; i++) {
+        float cx = (float)candidates[i][0];
+        float cy = (float)candidates[i][1];
+        if (cx * cx + cy * cy > limit) {
+            continue;
+        }
+        float distance = (cx - x) * (cx - x) + (cy - y) * (cy - y);
+        if (best < 0.0f || distance < best) {
+            best = distance;
+            *offsetX = candidates[i][0];
+            *offsetY = candidates[i][1];
+        }
+    }
+}
+
 static int _pntr_add_clamped(int a, int b) {
     int64_t sum = (int64_t)a + (int64_t)b;
 
@@ -4158,10 +4198,9 @@ PNTR_API void pntr_draw_arc(pntr_image* dst, int centerX, int centerY, float rad
     // Draw each line segment
     for (int i = 0; i < segments; i++) {
         endAngleRad = startAngleRad + (float)i * stepAngle;
-        pntr_draw_point(dst,
-            _pntr_add_clamped(centerX, (int)(radius * PNTR_COSF(endAngleRad))),
-            _pntr_add_clamped(centerY, (int)(radius * PNTR_SINF(endAngleRad))),
-            color);
+        int offsetX, offsetY;
+        _pntr_arc_point(radius, endAngleRad, &offsetX, &offsetY);
+        pntr_draw_point(dst, _pntr_add_clamped(centerX, offsetX), _pntr_add_clamped(centerY, offsetY), color);
     }
 }
 
@@ -4204,13 +4243,17 @@ PNTR_API void pntr_draw_arc_thick(pntr_image* dst, int centerX, int centerY, flo
     float stepAngle = (endAngleRad - startAngleRad) / (float)(segments);
 
     // Draw the arc with line segments
-    int x1 = _pntr_add_clamped(centerX, (int)(radius * PNTR_COSF(startAngleRad)));
-    int y1 = _pntr_add_clamped(centerY, (int)(radius * PNTR_SINF(startAngleRad)));
+    int x1, y1;
+    _pntr_arc_point(radius, startAngleRad, &x1, &y1);
+    x1 = _pntr_add_clamped(centerX, x1);
+    y1 = _pntr_add_clamped(centerY, y1);
     float angle;
     for (int i = 1; i <= segments; i++) {
         angle = startAngleRad + (float)i * stepAngle;
-        int x2 = _pntr_add_clamped(centerX, (int)(radius * PNTR_COSF(angle)));
-        int y2 = _pntr_add_clamped(centerY, (int)(radius * PNTR_SINF(angle)));
+        int x2, y2;
+        _pntr_arc_point(radius, angle, &x2, &y2);
+        x2 = _pntr_add_clamped(centerX, x2);
+        y2 = _pntr_add_clamped(centerY, y2);
         pntr_draw_line_thick(dst, x1, y1, x2, y2, thickness, color);
         x1 = x2;
         y1 = y2;
@@ -4261,8 +4304,9 @@ PNTR_API void pntr_draw_arc_fill(pntr_image* dst, int centerX, int centerY, floa
     float angle;
     for (int i = 0; i <= segments; i++) {
         angle = startAngleRad + (float)i * stepAngle;
-        points[i].x = _pntr_add_clamped(centerX, (int)(radius * PNTR_COSF(angle)));
-        points[i].y = _pntr_add_clamped(centerY, (int)(radius * PNTR_SINF(angle)));
+        _pntr_arc_point(radius, angle, &points[i].x, &points[i].y);
+        points[i].x = _pntr_add_clamped(centerX, points[i].x);
+        points[i].y = _pntr_add_clamped(centerY, points[i].y);
     }
 
     points[segments + 1].x = centerX;
