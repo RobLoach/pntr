@@ -3042,9 +3042,10 @@ PNTR_API void pntr_draw_line_horizontal_thick(pntr_image* dst, int posX, int pos
     // The caps sit on the first and last pixel of the line, which is the last pixel the
     // rectangle covers rather than the one past it. They use the same brush as a line
     // that is not axis-aligned, so both run the same thickness.
-    pntr_draw_rectangle_fill(dst, posX, posY - thickness / 2, width, thickness, color);
+    // Clamped, so a line near the end of the int range can't overflow.
+    pntr_draw_rectangle_fill(dst, posX, _pntr_add_clamped(posY, -(thickness / 2)), width, thickness, color);
     _pntr_draw_thick_point(dst, posX, posY, thickness, color);
-    _pntr_draw_thick_point(dst, posX + width - 1, posY, thickness, color);
+    _pntr_draw_thick_point(dst, _pntr_add_clamped(_pntr_add_clamped(posX, width), -1), posY, thickness, color);
 }
 
 /**
@@ -3124,9 +3125,10 @@ PNTR_API void pntr_draw_line_vertical_thick(pntr_image* dst, int posX, int posY,
     // The caps sit on the first and last pixel of the line, which is the last pixel the
     // rectangle covers rather than the one past it. They use the same brush as a line
     // that is not axis-aligned, so both run the same thickness.
-    pntr_draw_rectangle_fill(dst, posX - thickness / 2, posY, thickness, height, color);
+    // Clamped, so a line near the end of the int range can't overflow.
+    pntr_draw_rectangle_fill(dst, _pntr_add_clamped(posX, -(thickness / 2)), posY, thickness, height, color);
     _pntr_draw_thick_point(dst, posX, posY, thickness, color);
-    _pntr_draw_thick_point(dst, posX, posY + height - 1, thickness, color);
+    _pntr_draw_thick_point(dst, posX, _pntr_add_clamped(_pntr_add_clamped(posY, height), -1), thickness, color);
 }
 
 /**

@@ -3896,8 +3896,15 @@ MODULE(pntr, {
             pntr_draw_rectangle_thick(image, far, 0, 10, 10, 3, PNTR_RED);
             pntr_draw_line_horizontal(image, far, 5, 10, PNTR_RED);
             pntr_draw_line_vertical(image, 5, far, 10, PNTR_RED);
+            pntr_draw_line_horizontal_thick(image, far, 5, 10, 3, PNTR_RED);
+            pntr_draw_line_vertical_thick(image, 5, far, 10, 3, PNTR_RED);
             pntr_draw_arc_fill(image, far, 10, 5.0f, 0.0f, 360.0f, 32, PNTR_RED);
             pntr_draw_point(image, far, far, PNTR_RED);
+
+            // A thick line's brush reaches back from its position, which overflowed at the
+            // other end of the range.
+            pntr_draw_line_horizontal_thick(image, 5, INT_MIN + 1, 10, 4, PNTR_RED);
+            pntr_draw_line_vertical_thick(image, INT_MIN + 1, 5, 10, 4, PNTR_RED);
 
             EQUALS(pntr_test_painted_count(image), 0);
 
