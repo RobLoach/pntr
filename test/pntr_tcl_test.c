@@ -2,6 +2,16 @@
 #define UNIT_STATIC
 #include "unit.h"
 
+#include <stdlib.h> // malloc()
+
+// Count what pntr allocates, which includes MicroTCL's memory, through pntr_load_memory().
+static int test_allocations = 0;
+static void* test_malloc(size_t size) {
+    test_allocations++;
+    return malloc(size);
+}
+#define PNTR_MALLOC(size) test_malloc(size)
+
 #define PNTR_ENABLE_DEFAULT_FONT
 #define PNTR_ENABLE_TTF
 #define PNTR_IMPLEMENTATION
@@ -263,6 +273,15 @@ MODULE(pntr_tcl, {
         pntr_tcl* tcl = pntr_load_tcl(pntr_gen_image_color(32, 16, PNTR_BLACK));
         EQUALS(pntr_tcl_eval(tcl, "lassign [size] w h; puts -nonewline [format \"%dx%d\" $w $h]; puts !"), true);
         STREQUALS(test_output, "32x16!\n");
+        test_unload(tcl);
+    });
+
+    IT("MicroTCL's memory, through PNTR_MALLOC", {
+        pntr_tcl* tcl = test_tcl();
+        int before = test_allocations;
+        EQUALS(TCL_Eval(tcl->tcl, "set s [string repeat abc 100]; string length $s"), TCL_OK);
+        STREQUALS(TCL_GetResult(tcl->tcl), "300");
+        EQUALS((test_allocations > before), true);
         test_unload(tcl);
     });
 

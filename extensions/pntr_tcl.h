@@ -86,6 +86,8 @@
  * - PNTR_TCL_IMPLEMENTATION: Define in one source file to add the implementation.
  * - PNTR_TCL_MICROTCL_H: The path to MicroTCL.h. Defaults to the one in pntr's external directory.
  * - PNTR_TCL_NO_MICROTCL_IMPLEMENTATION: Don't add MicroTCL's implementation, when it's elsewhere.
+ *   Otherwise, MicroTCL's memory goes through pntr_load_memory(), pntr_unload_memory() and
+ *   pntr_memory_copy(), unless MICROTCL_MALLOC, MICROTCL_FREE or MICROTCL_MEMCPY say otherwise.
  * - PNTR_TCL_MAX_IGNORED: The most areas that `assert image` can ignore. Defaults to 16.
  * - PNTR_TCL_PUTS(tcl, text, length): Where `puts` writes, given the pntr_tcl. Defaults to stdout,
  *   or nowhere with PNTR_NO_STDIO.
@@ -223,6 +225,16 @@ PNTR_API TCL_Result pntr_tcl_get_int(TCL* tcl, const char* text, int* value);
 #define PNTR_TCL_IMPLEMENTATION_ONCE
 
 #ifndef PNTR_TCL_NO_MICROTCL_IMPLEMENTATION
+    // MicroTCL's memory goes through pntr's, so PNTR_MALLOC, PNTR_FREE and PNTR_MEMCPY apply to it.
+    #ifndef MICROTCL_MALLOC
+        #define MICROTCL_MALLOC(size) pntr_load_memory(size)
+    #endif
+    #ifndef MICROTCL_FREE
+        #define MICROTCL_FREE(pointer) pntr_unload_memory(pointer)
+    #endif
+    #ifndef MICROTCL_MEMCPY
+        #define MICROTCL_MEMCPY(destination, source, size) pntr_memory_copy((destination), (void*)(size_t)(source), (size))
+    #endif
     #define MICROTCL_IMPLEMENTATION
     #include PNTR_TCL_MICROTCL_H
 #endif
@@ -284,14 +296,14 @@ static TCL_Result _pntr_tcl_args(TCL* tcl, int argc, int minimum, int maximum, c
 }
 
 PNTR_API TCL_Result pntr_tcl_get_int(TCL* tcl, const char* text, int* value) {
-    long long number = 0;
+    int number = 0;
     if (TCL_GetInt(tcl, text, &number) != TCL_OK) {
         return TCL_ERROR;
     }
-    if (number > 1000000000LL || number < -1000000000LL) {
+    if (number > 1000000000 || number < -1000000000) {
         return TCL_Error(tcl, "integer value too large to represent: \"%s\"", text);
     }
-    *value = (int)number;
+    *value = number;
     return TCL_OK;
 }
 
