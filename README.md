@@ -343,6 +343,15 @@ pntr_script_run_file(script, "face.txt");
 pntr_unload_script(script);
 ```
 
+Arguments with spaces can be quoted with `"double quotes"` or `{braces}`, like Tcl.
+
+To run scripts without writing C, build the `pntr_script` example, which runs files or stdin against a blank image:
+
+``` bash
+pntr_script --size=200x200 --fail-fast face.txt
+printf 'clear red\nscreenshot red.png\n' | pntr_script
+```
+
 Add your own commands and values. The usage says the command's name and required arguments, and `help` lists them all.
 
 ``` c

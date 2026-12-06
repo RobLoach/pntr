@@ -95,15 +95,31 @@
  * | `circle <x> <y> <radius> <color>` | Draw a circle outline. |
  * | `fillcircle <x> <y> <radius> <color>` | Draw a filled circle. |
  * | `arc <x> <y> <radius> <start> <end> <color> [thickness]` | Draw an arc, in degrees clockwise from the right. |
+ * | `triangle <x1> <y1> <x2> <y2> <x3> <y3> <color> [thickness]` | Draw a triangle outline. |
+ * | `filltriangle <x1> <y1> <x2> <y2> <x3> <y3> <color>` | Draw a filled triangle. |
+ * | `polygon <color> [thickness] <x1> <y1> <x2> <y2> <x3> <y3> ...` | Draw a polygon outline. |
+ * | `fillpolygon <color> <x1> <y1> <x2> <y2> <x3> <y3> ...` | Draw a filled polygon. |
+ * | `ellipse <x> <y> <radiusX> <radiusY> <color> [thickness]` | Draw an ellipse outline. |
+ * | `fillellipse <x> <y> <radiusX> <radiusY> <color>` | Draw a filled ellipse. |
+ * | `roundrect <x> <y> <width> <height> <radius> <color> [thickness]` | Draw a rounded rectangle outline. |
+ * | `fillroundrect <x> <y> <width> <height> <radius> <color>` | Draw a filled rounded rectangle. |
+ * | `gradient <x> <y> <width> <height> <topLeft> <topRight> <bottomLeft> <bottomRight>` | Draw a rectangle blending between its corner colors. |
  * | `text <x> <y> <color> <text>` | Draw text with pntr_script::font, or the default font. |
+ * | `font <file> [size]` | Use a TTF font at a size, a BMFont image with its characters, or `default`. |
  * | `image <file> <x> <y>` | Draw an image file. |
  * | `screenshot <file> [scale]` | Save the image, optionally scaled up. |
  * | `ascii [columns]` | Print the image as ASCII art, before the reply. |
  * | `assert image <file> [tolerance] [diff]` | Fail if the image doesn't match the file, optionally saving a diff. |
+ * | `ignore <x> <y> <width> <height>` | Have `assert image` ignore an area, like a clock. |
+ * | `ignore none` | Stop ignoring areas. |
  * | `assert pixel <x> <y> <color> [tolerance]` | Fail if the pixel isn't the color. |
  * | `size <width> <height> [color]` | Resize the canvas, keeping the image at the top left, and filling any new space with the color. Defaults to blank. |
  * | `get size` | Reply with the image's width and height. |
  * | `assert size <width> <height>` | Fail if the image isn't the size. |
+ *
+ * Arguments with spaces can be quoted with `"double quotes"`, or `{braces}` like Tcl. Commands
+ * that take the rest of the line, like `echo` and `text`, use it as written, without the quotes
+ * when it's a single quoted argument.
  *
  * Colors are names like `red`, or hex like `#ff0000` and `#ff000080`. The tolerance is how far
  * each color channel may be from the expected one. With pntr_script::update set, `assert image`
@@ -139,6 +155,13 @@
      * How deeply include commands can nest, to stop a script from including itself forever.
      */
     #define PNTR_SCRIPT_MAX_INCLUDE_DEPTH 8
+#endif
+
+#ifndef PNTR_SCRIPT_MAX_IGNORED
+    /**
+     * The most areas that `assert image` can be told to ignore.
+     */
+    #define PNTR_SCRIPT_MAX_IGNORED 16
 #endif
 
 #ifdef __cplusplus
@@ -225,6 +248,9 @@ struct pntr_script {
     int commandCount; /**< How many commands there are. */
     int commandCapacity; /**< How many commands there is room for. */
     pntr_font* defaultFont; /**< The default font, once loaded for the text command. */
+    pntr_font* loadedFont; /**< The font loaded by the font command, which the script unloads. */
+    pntr_rectangle ignored[PNTR_SCRIPT_MAX_IGNORED]; /**< The areas that `assert image` ignores. */
+    int ignoredCount; /**< How many areas `assert image` ignores. */
     bool hasError; /**< Whether the command being run has an error. */
     char error[PNTR_SCRIPT_LINE_LENGTH]; /**< The error from the command being run. */
     char reply[PNTR_SCRIPT_LINE_LENGTH]; /**< The reply from the command being run. */
@@ -836,15 +862,104 @@ static pntr_script_command* _pntr_script_match(pntr_script* script, char** words
 }
 
 /**
- * Skips the given number of whitespace separated words.
+ * Reads a word, which can be "quoted" with \" and \\ escapes, or {braced} as written, like Tcl.
+ *
+ * @param text Where the word starts, after any whitespace.
+ * @param out Where to write the word without its quotes, or NULL to only skip it. Must have
+ * room for the rest of the text.
+ * @param error Set to the reason the word couldn't be read.
+ *
+ * @return Where the word ends, or NULL on error.
+ */
+static const char* _pntr_script_scan(const char* text, char* out, const char** error) {
+    const char* c = text;
+    size_t length = 0;
+    if (*c == '"') {
+        for (c++; *c != '\0' && *c != '"'; c++) {
+            if (*c == '\\' && (c[1] == '"' || c[1] == '\\')) {
+                c++;
+            }
+            if (out != NULL) {
+                out[length++] = *c;
+            }
+        }
+        if (*c != '"') {
+            *error = "missing a closing quote";
+            return NULL;
+        }
+        c++;
+    }
+    else if (*c == '{') {
+        int depth = 1;
+        for (c++; *c != '\0'; c++) {
+            depth += (*c == '{') ? 1 : (*c == '}') ? -1 : 0;
+            if (depth == 0) {
+                break;
+            }
+            if (out != NULL) {
+                out[length++] = *c;
+            }
+        }
+        if (*c != '}') {
+            *error = "missing a closing brace";
+            return NULL;
+        }
+        c++;
+    }
+    else {
+        for (; *c != '\0' && *c != ' ' && *c != '\t'; c++) {
+            if (out != NULL) {
+                out[length++] = *c;
+            }
+        }
+        if (out != NULL) {
+            out[length] = '\0';
+        }
+        return c;
+    }
+
+    if (*c != '\0' && *c != ' ' && *c != '\t') {
+        *error = "extra characters after a closing quote or brace";
+        return NULL;
+    }
+    if (out != NULL) {
+        out[length] = '\0';
+    }
+    return c;
+}
+
+/**
+ * Skips the given number of words, which may be quoted.
  */
 static const char* _pntr_script_skip_words(const char* text, int words) {
+    const char* error = NULL;
     text += strspn(text, " \t");
-    for (int i = 0; i < words; i++) {
-        text += strcspn(text, " \t");
-        text += strspn(text, " \t");
+    for (int i = 0; i < words && *text != '\0'; i++) {
+        const char* end = _pntr_script_scan(text, NULL, &error);
+        if (end == NULL) {
+            return text + strlen(text);
+        }
+        text = end + strspn(end, " \t");
     }
     return text;
+}
+
+/**
+ * The text after the given number of words, as written. When that text is a single quoted
+ * word, it's unquoted, so `echo "  two words"` replies with the spaces kept.
+ *
+ * @param out Room for the unquoted text, at least PNTR_SCRIPT_LINE_LENGTH long.
+ */
+static const char* _pntr_script_rest(const char* text, int words, char* out) {
+    const char* rest = _pntr_script_skip_words(text, words);
+    if (*rest == '"' || *rest == '{') {
+        const char* error = NULL;
+        const char* end = _pntr_script_scan(rest, out, &error);
+        if (end != NULL && end[strspn(end, " \t")] == '\0') {
+            return out;
+        }
+    }
+    return rest;
 }
 
 /**
@@ -893,16 +1008,23 @@ static const char* _pntr_script_command(pntr_script* script, const char* line) {
     }
     memcpy(buffer, line, length + 1);
 
-    // Split the line into words.
+    // Split the line into words, unquoting them into the buffer one after another.
     char* words[PNTR_SCRIPT_MAX_ARGS + 3];
     int count = 0;
-    char* word = strtok(buffer, " \t");
-    while (word != NULL) {
+    const char* c = line + strspn(line, " \t");
+    char* out = buffer;
+    while (*c != '\0') {
         if (count >= PNTR_SCRIPT_MAX_ARGS + 3) {
             return "too many arguments";
         }
-        words[count++] = word;
-        word = strtok(NULL, " \t");
+        const char* error = NULL;
+        const char* end = _pntr_script_scan(c, out, &error);
+        if (end == NULL) {
+            return error;
+        }
+        words[count++] = out;
+        out += strlen(out) + 1;
+        c = end + strspn(end, " \t");
     }
     if (count == 0) {
         return NULL;
@@ -923,7 +1045,8 @@ static const char* _pntr_script_command(pntr_script* script, const char* line) {
         return _pntr_script_value(script, command, argc, argv);
     }
 
-    const char* error = command->command(script, argc, argv, _pntr_script_skip_words(line, used));
+    char rest[PNTR_SCRIPT_LINE_LENGTH];
+    const char* error = command->command(script, argc, argv, _pntr_script_rest(line, used, rest));
     if (error == NULL) {
         error = pntr_script_get_error(script);
     }
@@ -1310,7 +1433,213 @@ static const char* _pntr_script_text(pntr_script* script, int argc, char** argv,
     if (font == NULL) {
         return "no font, set pntr_script::font or define PNTR_ENABLE_DEFAULT_FONT";
     }
-    pntr_draw_text(script->image, font, _pntr_script_skip_words(text, 3), x, y, color);
+    char rest[PNTR_SCRIPT_LINE_LENGTH];
+    pntr_draw_text(script->image, font, _pntr_script_rest(text, 3, rest), x, y, color);
+    return NULL;
+}
+
+static const char* _pntr_script_triangle(pntr_script* script, int argc, char** argv, const char* text) {
+    (void)text;
+    int x1 = pntr_script_int(script, argv[0], "x1");
+    int y1 = pntr_script_int(script, argv[1], "y1");
+    int x2 = pntr_script_int(script, argv[2], "x2");
+    int y2 = pntr_script_int(script, argv[3], "y2");
+    int x3 = pntr_script_int(script, argv[4], "x3");
+    int y3 = pntr_script_int(script, argv[5], "y3");
+    pntr_color color = pntr_script_color(script, argv[6], "color");
+    int thickness = (argc > 7) ? pntr_script_int(script, argv[7], "thickness") : 1;
+    if (pntr_script_get_error(script) == NULL) {
+        pntr_draw_triangle_thick(script->image, x1, y1, x2, y2, x3, y3, thickness, color);
+    }
+    return NULL;
+}
+
+static const char* _pntr_script_filltriangle(pntr_script* script, int argc, char** argv, const char* text) {
+    (void)argc;
+    (void)text;
+    int x1 = pntr_script_int(script, argv[0], "x1");
+    int y1 = pntr_script_int(script, argv[1], "y1");
+    int x2 = pntr_script_int(script, argv[2], "x2");
+    int y2 = pntr_script_int(script, argv[3], "y2");
+    int x3 = pntr_script_int(script, argv[4], "x3");
+    int y3 = pntr_script_int(script, argv[5], "y3");
+    pntr_color color = pntr_script_color(script, argv[6], "color");
+    if (pntr_script_get_error(script) == NULL) {
+        pntr_draw_triangle_fill(script->image, x1, y1, x2, y2, x3, y3, color);
+    }
+    return NULL;
+}
+
+/**
+ * Runs polygon and fillpolygon: the color, an optional thickness, then at least three points.
+ */
+static const char* _pntr_script_polygon_points(pntr_script* script, int argc, char** argv, bool fill) {
+    pntr_color color = pntr_script_color(script, argv[0], "color");
+    int first = (!fill && argc % 2 == 0) ? 2 : 1;
+    int thickness = (first == 2) ? pntr_script_int(script, argv[1], "thickness") : 1;
+    int count = (argc - first) / 2;
+    if (count < 3 || (argc - first) % 2 != 0) {
+        return fill ? "usage: fillpolygon <color> <x1> <y1> <x2> <y2> <x3> <y3> ..." : "usage: polygon <color> [thickness] <x1> <y1> <x2> <y2> <x3> <y3> ...";
+    }
+
+    pntr_vector points[PNTR_SCRIPT_MAX_ARGS / 2];
+    for (int i = 0; i < count; i++) {
+        points[i].x = pntr_script_int(script, argv[first + i * 2], "x");
+        points[i].y = pntr_script_int(script, argv[first + i * 2 + 1], "y");
+    }
+    if (pntr_script_get_error(script) != NULL) {
+        return NULL;
+    }
+    if (fill) {
+        pntr_draw_polygon_fill(script->image, points, count, color);
+    }
+    else {
+        pntr_draw_polygon_thick(script->image, points, count, thickness, color);
+    }
+    return NULL;
+}
+
+static const char* _pntr_script_polygon(pntr_script* script, int argc, char** argv, const char* text) {
+    (void)text;
+    return _pntr_script_polygon_points(script, argc, argv, false);
+}
+
+static const char* _pntr_script_fillpolygon(pntr_script* script, int argc, char** argv, const char* text) {
+    (void)text;
+    return _pntr_script_polygon_points(script, argc, argv, true);
+}
+
+static const char* _pntr_script_ellipse(pntr_script* script, int argc, char** argv, const char* text) {
+    (void)text;
+    int x = pntr_script_int(script, argv[0], "x");
+    int y = pntr_script_int(script, argv[1], "y");
+    int radiusX = pntr_script_int(script, argv[2], "radiusX");
+    int radiusY = pntr_script_int(script, argv[3], "radiusY");
+    pntr_color color = pntr_script_color(script, argv[4], "color");
+    int thickness = (argc > 5) ? pntr_script_int(script, argv[5], "thickness") : 1;
+    if (pntr_script_get_error(script) == NULL) {
+        pntr_draw_ellipse_thick(script->image, x, y, radiusX, radiusY, thickness, color);
+    }
+    return NULL;
+}
+
+static const char* _pntr_script_fillellipse(pntr_script* script, int argc, char** argv, const char* text) {
+    (void)argc;
+    (void)text;
+    int x = pntr_script_int(script, argv[0], "x");
+    int y = pntr_script_int(script, argv[1], "y");
+    int radiusX = pntr_script_int(script, argv[2], "radiusX");
+    int radiusY = pntr_script_int(script, argv[3], "radiusY");
+    pntr_color color = pntr_script_color(script, argv[4], "color");
+    if (pntr_script_get_error(script) == NULL) {
+        pntr_draw_ellipse_fill(script->image, x, y, radiusX, radiusY, color);
+    }
+    return NULL;
+}
+
+static const char* _pntr_script_roundrect(pntr_script* script, int argc, char** argv, const char* text) {
+    (void)text;
+    int x = pntr_script_int(script, argv[0], "x");
+    int y = pntr_script_int(script, argv[1], "y");
+    int width = pntr_script_int(script, argv[2], "width");
+    int height = pntr_script_int(script, argv[3], "height");
+    int radius = pntr_script_int(script, argv[4], "radius");
+    pntr_color color = pntr_script_color(script, argv[5], "color");
+    int thickness = (argc > 6) ? pntr_script_int(script, argv[6], "thickness") : 1;
+    if (pntr_script_get_error(script) == NULL) {
+        pntr_draw_rectangle_thick_rounded(script->image, x, y, width, height, radius, radius, radius, radius, thickness, color);
+    }
+    return NULL;
+}
+
+static const char* _pntr_script_fillroundrect(pntr_script* script, int argc, char** argv, const char* text) {
+    (void)argc;
+    (void)text;
+    int x = pntr_script_int(script, argv[0], "x");
+    int y = pntr_script_int(script, argv[1], "y");
+    int width = pntr_script_int(script, argv[2], "width");
+    int height = pntr_script_int(script, argv[3], "height");
+    int radius = pntr_script_int(script, argv[4], "radius");
+    pntr_color color = pntr_script_color(script, argv[5], "color");
+    if (pntr_script_get_error(script) == NULL) {
+        pntr_draw_rectangle_rounded_fill(script->image, x, y, width, height, radius, color);
+    }
+    return NULL;
+}
+
+static const char* _pntr_script_gradient(pntr_script* script, int argc, char** argv, const char* text) {
+    (void)argc;
+    (void)text;
+    int x = pntr_script_int(script, argv[0], "x");
+    int y = pntr_script_int(script, argv[1], "y");
+    int width = pntr_script_int(script, argv[2], "width");
+    int height = pntr_script_int(script, argv[3], "height");
+    pntr_color topLeft = pntr_script_color(script, argv[4], "topLeft");
+    pntr_color topRight = pntr_script_color(script, argv[5], "topRight");
+    pntr_color bottomLeft = pntr_script_color(script, argv[6], "bottomLeft");
+    pntr_color bottomRight = pntr_script_color(script, argv[7], "bottomRight");
+    if (pntr_script_get_error(script) == NULL) {
+        pntr_draw_rectangle_gradient(script->image, x, y, width, height, topLeft, topRight, bottomLeft, bottomRight);
+    }
+    return NULL;
+}
+
+/**
+ * Whether the file name ends with the extension, ignoring case.
+ */
+static bool _pntr_script_has_extension(const char* fileName, const char* extension) {
+    size_t length = strlen(fileName);
+    size_t extensionLength = strlen(extension);
+    if (length < extensionLength) {
+        return false;
+    }
+    for (size_t i = 0; i < extensionLength; i++) {
+        char c = fileName[length - extensionLength + i];
+        if (c >= 'A' && c <= 'Z') {
+            c = (char)(c - 'A' + 'a');
+        }
+        if (c != extension[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static const char* _pntr_script_font(pntr_script* script, int argc, char** argv, const char* text) {
+    (void)text;
+    pntr_font* font = NULL;
+    if (strcmp(argv[0], "default") == 0) {
+        font = NULL;
+    }
+    else if (_pntr_script_has_extension(argv[0], ".ttf")) {
+        int size = (argc > 1) ? pntr_script_int(script, argv[1], "size") : 16;
+        if (pntr_script_get_error(script) != NULL) {
+            return NULL;
+        }
+        font = pntr_load_font_ttf(argv[0], size);
+        if (font == NULL) {
+            return pntr_script_error(script, "could not load %s, which needs PNTR_ENABLE_TTF", argv[0]);
+        }
+    }
+    else {
+        // A BMFont image, followed by the characters it has.
+        if (argc < 2) {
+            return "usage: font <file.png> <characters>, font <file.ttf> [size], or font default";
+        }
+        char rest[PNTR_SCRIPT_LINE_LENGTH];
+        font = pntr_load_font_bmf(argv[0], _pntr_script_rest(text, 1, rest));
+        if (font == NULL) {
+            return pntr_script_error(script, "could not load %s", argv[0]);
+        }
+    }
+
+    // Replace the font the script loaded before, if it's still the one in use.
+    if (script->font == script->loadedFont) {
+        script->font = NULL;
+    }
+    pntr_unload_font(script->loadedFont);
+    script->loadedFont = font;
+    script->font = font;
     return NULL;
 }
 
@@ -1395,6 +1724,45 @@ static const char* _pntr_script_ascii(pntr_script* script, int argc, char** argv
     return NULL;
 }
 
+/**
+ * Whether `assert image` ignores the pixel.
+ */
+static bool _pntr_script_is_ignored(pntr_script* script, int x, int y) {
+    for (int i = 0; i < script->ignoredCount; i++) {
+        pntr_rectangle area = script->ignored[i];
+        if (x >= area.x && y >= area.y && x < area.x + area.width && y < area.y + area.height) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static const char* _pntr_script_ignore(pntr_script* script, int argc, char** argv, const char* text) {
+    (void)argc;
+    (void)text;
+    pntr_rectangle area;
+    area.x = pntr_script_int(script, argv[0], "x");
+    area.y = pntr_script_int(script, argv[1], "y");
+    area.width = pntr_script_int(script, argv[2], "width");
+    area.height = pntr_script_int(script, argv[3], "height");
+    if (pntr_script_get_error(script) != NULL) {
+        return NULL;
+    }
+    if (script->ignoredCount >= PNTR_SCRIPT_MAX_IGNORED) {
+        return pntr_script_error(script, "can only ignore %d areas", PNTR_SCRIPT_MAX_IGNORED);
+    }
+    script->ignored[script->ignoredCount++] = area;
+    return NULL;
+}
+
+static const char* _pntr_script_ignore_none(pntr_script* script, int argc, char** argv, const char* text) {
+    (void)argc;
+    (void)argv;
+    (void)text;
+    script->ignoredCount = 0;
+    return NULL;
+}
+
 static const char* _pntr_script_assert_image(pntr_script* script, int argc, char** argv, const char* text) {
     (void)text;
     int tolerance = (argc > 1) ? pntr_script_int(script, argv[1], "tolerance") : 0;
@@ -1422,7 +1790,12 @@ static const char* _pntr_script_assert_image(pntr_script* script, int argc, char
     for (int y = 0; y < expected->height; y++) {
         for (int x = 0; x < expected->width; x++) {
             pntr_color actual = pntr_image_get_color(script->image, x, y);
-            if (!_pntr_script_colors_match(actual, pntr_image_get_color(expected, x, y), tolerance)) {
+            if (_pntr_script_is_ignored(script, x, y)) {
+                if (diff != NULL) {
+                    pntr_draw_point(diff, x, y, pntr_new_color(0, 0, 96, 255));
+                }
+            }
+            else if (!_pntr_script_colors_match(actual, pntr_image_get_color(expected, x, y), tolerance)) {
                 different++;
                 if (diff != NULL) {
                     pntr_draw_point(diff, x, y, PNTR_MAGENTA);
@@ -1513,7 +1886,17 @@ PNTR_SCRIPT_API pntr_script* pntr_load_script(pntr_image* image) {
     pntr_script_add_command(script, "circle <x> <y> <radius> <color>", "Draw a circle outline.", _pntr_script_circle);
     pntr_script_add_command(script, "fillcircle <x> <y> <radius> <color>", "Draw a filled circle.", _pntr_script_fillcircle);
     pntr_script_add_command(script, "arc <x> <y> <radius> <start> <end> <color> [thickness]", "Draw an arc, in degrees clockwise from the right.", _pntr_script_arc);
+    pntr_script_add_command(script, "triangle <x1> <y1> <x2> <y2> <x3> <y3> <color> [thickness]", "Draw a triangle outline.", _pntr_script_triangle);
+    pntr_script_add_command(script, "filltriangle <x1> <y1> <x2> <y2> <x3> <y3> <color>", "Draw a filled triangle.", _pntr_script_filltriangle);
+    pntr_script_add_command(script, "polygon <color> [thickness] <x1> <y1> <x2> <y2> <x3> <y3> ...", "Draw a polygon outline.", _pntr_script_polygon);
+    pntr_script_add_command(script, "fillpolygon <color> <x1> <y1> <x2> <y2> <x3> <y3> ...", "Draw a filled polygon.", _pntr_script_fillpolygon);
+    pntr_script_add_command(script, "ellipse <x> <y> <radiusX> <radiusY> <color> [thickness]", "Draw an ellipse outline.", _pntr_script_ellipse);
+    pntr_script_add_command(script, "fillellipse <x> <y> <radiusX> <radiusY> <color>", "Draw a filled ellipse.", _pntr_script_fillellipse);
+    pntr_script_add_command(script, "roundrect <x> <y> <width> <height> <radius> <color> [thickness]", "Draw a rounded rectangle outline.", _pntr_script_roundrect);
+    pntr_script_add_command(script, "fillroundrect <x> <y> <width> <height> <radius> <color>", "Draw a filled rounded rectangle.", _pntr_script_fillroundrect);
+    pntr_script_add_command(script, "gradient <x> <y> <width> <height> <topLeft> <topRight> <bottomLeft> <bottomRight>", "Draw a rectangle blending between its corner colors.", _pntr_script_gradient);
     pntr_script_add_command(script, "text <x> <y> <color> <text>", "Draw text.", _pntr_script_text);
+    pntr_script_add_command(script, "font <file> [size]", "Use a TTF font at a size, a BMFont image with its characters, or default.", _pntr_script_font);
     pntr_script_add_command(script, "image <file> <x> <y>", "Draw an image file.", _pntr_script_image);
 
     // Image
@@ -1521,6 +1904,8 @@ PNTR_SCRIPT_API pntr_script* pntr_load_script(pntr_image* image) {
     pntr_script_add_command(script, "ascii [columns]", "Print the image as ASCII art.", _pntr_script_ascii);
     pntr_script_add_command(script, "assert image <file> [tolerance] [diff]", "Fail if the image doesn't match the file, optionally saving a diff.", _pntr_script_assert_image);
     pntr_script_add_command(script, "assert pixel <x> <y> <color> [tolerance]", "Fail if the pixel isn't the color.", _pntr_script_assert_pixel);
+    pntr_script_add_command(script, "ignore <x> <y> <width> <height>", "Have assert image ignore an area, like a clock.", _pntr_script_ignore);
+    pntr_script_add_command(script, "ignore none", "Stop ignoring areas.", _pntr_script_ignore_none);
     pntr_script_add_command(script, "size <width> <height> [color]", "Resize the canvas, keeping the image at the top left, and filling any new space with the color.", _pntr_script_resize);
     pntr_script_add_value(script, "size", "assert size <width> <height>", "The image's width and height.", _pntr_script_size);
 
@@ -1532,6 +1917,7 @@ PNTR_SCRIPT_API void pntr_unload_script(pntr_script* script) {
         return;
     }
     pntr_unload_font(script->defaultFont);
+    pntr_unload_font(script->loadedFont);
     for (int i = 0; i < script->commandCount; i++) {
         pntr_unload_memory(script->commands[i].ownedName);
     }

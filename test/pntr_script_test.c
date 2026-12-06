@@ -3,6 +3,7 @@
 #include "unit.h"
 
 #define PNTR_ENABLE_DEFAULT_FONT
+#define PNTR_ENABLE_TTF
 #define PNTR_IMPLEMENTATION
 #include "../pntr.h"
 
@@ -118,6 +119,99 @@ MODULE(pntr_script, {
         pntr_color blended = pntr_image_get_color(script->image, 4, 4);
         GREATER(blended.rgba.g, 0x20);
         LESSER(blended.rgba.g, 0xff);
+        test_unload(script);
+    });
+
+    IT("quoted arguments", {
+        pntr_script* script = test_script();
+        EQUALS(pntr_script_run(script,
+            "echo \"  two  words\"\n"
+            "echo {a {nested} b}\n"
+            "echo \"say \\\"hi\\\"\"\n"
+            "screenshot \"pntr_script_test with space.png\"\n"
+            "assert image {pntr_script_test with space.png}\n"
+            "pixel \"1\" {2} red\n"), true);
+        EQUALS(pntr_image_get_color(script->image, 1, 2).value, PNTR_RED.value);
+        EQUALS(pntr_script_run(script, "echo \"unclosed\necho {unclosed\nfillrect 0 0 1 1 \"red\"x\n"), false);
+        STREQUALS(output,
+            "ok   two  words\nok a {nested} b\nok say \"hi\"\nok\nok\nok\n"
+            "error: missing a closing quote\n"
+            "error: missing a closing brace\n"
+            "error: extra characters after a closing quote or brace\n");
+        test_unload(script);
+        remove("pntr_script_test with space.png");
+    });
+
+    IT("shapes", {
+        pntr_script* script = test_script();
+        EQUALS(pntr_script_run(script,
+            "size 64 32\n"
+            "filltriangle 0 0 10 0 0 10 red\n"
+            "triangle 12 0 22 0 12 10 white 1\n"
+            "fillpolygon green 24 0 34 0 34 10 24 10\n"
+            "polygon blue 2 36 0 46 0 46 10\n"
+            "fillellipse 8 20 6 4 yellow\n"
+            "ellipse 24 20 6 4 orange\n"
+            "fillroundrect 34 14 12 12 3 purple\n"
+            "roundrect 48 14 12 12 3 pink\n"
+            "gradient 48 0 16 12 black white black white\n"
+            "polygon blue 0 0 1 1\n"
+            "fillpolygon red 0 0 1 1 2 2 3\n"), false);
+        EQUALS(pntr_image_get_color(script->image, 2, 2).value, PNTR_RED.value);
+        EQUALS(pntr_image_get_color(script->image, 16, 0).value, PNTR_WHITE.value);
+        EQUALS(pntr_image_get_color(script->image, 29, 5).value, PNTR_GREEN.value);
+        EQUALS(pntr_image_get_color(script->image, 8, 20).value, PNTR_YELLOW.value);
+        EQUALS(pntr_image_get_color(script->image, 30, 20).value, PNTR_ORANGE.value);
+        EQUALS(pntr_image_get_color(script->image, 40, 20).value, PNTR_PURPLE.value);
+        EQUALS(pntr_image_get_color(script->image, 54, 14).value, PNTR_PINK.value);
+
+        // The gradient goes from black on the left to white on the right.
+        LESSER(pntr_image_get_color(script->image, 48, 6).rgba.r, 40);
+        GREATER(pntr_image_get_color(script->image, 63, 6).rgba.r, 200);
+        STREQUALS(strstr(output, "error:"),
+            "error: usage: polygon <color> [thickness] <x1> <y1> <x2> <y2> <x3> <y3> ...\n"
+            "error: usage: fillpolygon <color> <x1> <y1> <x2> <y2> <x3> <y3> ...\n");
+        test_unload(script);
+    });
+
+    IT("ignore", {
+        pntr_script* script = test_script();
+        EQUALS(pntr_script_run(script,
+            "screenshot pntr_script_test_ignore.png\n"
+            "fillrect 2 2 4 4 white\n"
+            "ignore 2 2 4 4\n"
+            "assert image pntr_script_test_ignore.png\n"
+            "ignore none\n"), true);
+        EQUALS(script->ignoredCount, 0);
+        EQUALS(pntr_script_run_line(script, "assert image pntr_script_test_ignore.png"), false);
+        STREQUALS(strstr(output, "error:"), "error: 16 pixels differ\n");
+        test_unload(script);
+        remove("pntr_script_test_ignore.png");
+    });
+
+    IT("font", {
+        pntr_script* script = test_script();
+        EQUALS(pntr_script_run(script,
+            "size 64 32\n"
+            "font resources/tuffy.ttf 20\n"
+            "text 0 0 white Hi\n"), true);
+        NEQUALS(script->font, NULL);
+        EQUALS(script->font, script->loadedFont);
+        pntr_font* ttf = script->font;
+
+        // A BMFont, with its characters.
+        EQUALS(pntr_script_run_line(script, "font resources/font.png \" abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?-+/\""), true);
+        NEQUALS(script->font, NULL);
+        NEQUALS(script->font, ttf);
+        EQUALS(pntr_script_run_line(script, "text 0 16 white Hi"), true);
+
+        // Back to the default font.
+        EQUALS(pntr_script_run_line(script, "font default"), true);
+        EQUALS(script->font, NULL);
+        EQUALS(pntr_script_run(script, "font missing.ttf\nfont resources/font.png\n"), false);
+        STREQUALS(strstr(output, "error:"),
+            "error: could not load missing.ttf, which needs PNTR_ENABLE_TTF\n"
+            "error: usage: font <file.png> <characters>, font <file.ttf> [size], or font default\n");
         test_unload(script);
     });
 

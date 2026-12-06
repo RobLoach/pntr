@@ -19,3 +19,8 @@ target_link_libraries(pntr_examples PUBLIC
 add_custom_target(pntr_examples_output
     COMMAND pntr_examples
 )
+
+# pntr_script, which runs pntr_script commands from files or stdin.
+add_executable(pntr_script_cli pntr_script.c)
+set_target_properties(pntr_script_cli PROPERTIES OUTPUT_NAME pntr_script)
+target_link_libraries(pntr_script_cli PUBLIC pntr)
