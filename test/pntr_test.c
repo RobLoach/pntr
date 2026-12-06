@@ -5151,9 +5151,8 @@ MODULE(pntr, {
         });
 
         IT("pntr_draw_rectangle_rounded() never pokes out of pntr_draw_rectangle_rounded_fill()", {
-            // The approximated sine and cosine land a little outside the unit circle, which put
-            // arc points outside the disc from a radius of 25, and outlines past their fill
-            // from 38.
+            // Rounding an arc point to the nearest pixel can land it outside the disc, which
+            // would put an outline past its fill.
             for (int radius = 1; radius <= 100; radius++) {
                 int size = radius * 2 + 10;
                 pntr_image* outline = pntr_test_canvas(size, size);
