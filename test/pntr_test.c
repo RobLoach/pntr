@@ -3927,6 +3927,14 @@ MODULE(pntr, {
             pntr_draw_arc(image, 10, 10, 3.0e9f, 0.0f, 90.0f, 0, PNTR_RED);
             pntr_draw_arc_thick(image, 10, 10, 3.0e9f, 0.0f, 90.0f, 0, 3, PNTR_RED);
 
+            // pntr_draw_image_flipped() used to add each pixel's offset to its position
+            // before clipping it.
+            pntr_image* flipped = pntr_gen_image_color(10, 10, PNTR_RED);
+            NEQUALS(flipped, NULL);
+            pntr_draw_image_flipped(image, flipped, far, 0, true, false, false);
+            pntr_draw_image_flipped(image, flipped, 0, far, false, true, true);
+            pntr_unload_image(flipped);
+
             EQUALS(pntr_test_painted_count(image), 0);
 
             // pntr_image_set_clip() leaves the clip alone when the rectangle it is given
