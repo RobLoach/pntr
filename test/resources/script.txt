@@ -1,5 +1,0 @@
-# Used by pntr_script_test.c. Includes are relative to this file.
-clear black
-include script_included.txt
-assert pixel 1 1 red
-bogus

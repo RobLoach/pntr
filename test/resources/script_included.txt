@@ -1,2 +1,0 @@
-# Included by script.txt.
-pixel 1 1 red
