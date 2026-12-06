@@ -103,7 +103,9 @@ MODULE(pntr_script, {
             "circle 24 8 3 yellow\n"
             "fillcircle 24 8 1 orange\n"
             "polyline pink 20 1 30 1 30 4\n"
-            "arc 8 8 4 0 180 purple\n"), true);
+            "arc 8 8 4 0 180 purple\n"
+            "arc 0 0 1e30 0 90 purple\n"
+            "arc 2147483647 -2147483647 100 0 360 purple 3\n"), true);
         EQUALS(pntr_image_get_color(script->image, 0, 2).value, pntr_new_color(0x10, 0x20, 0x30, 255).value);
         EQUALS(pntr_image_get_color(script->image, 1, 1).value, PNTR_RED.value);
         EQUALS(pntr_image_get_color(script->image, 11, 1).value, PNTR_WHITE.value);
@@ -429,6 +431,16 @@ MODULE(pntr_script, {
 
         EQUALS(pntr_script_int(script, "1.5", "x"), 0);
         STREQUALS(pntr_script_get_error(script), "x must be a whole number, got \"1.5\"");
+
+        // Not a number, and infinity, aren't numbers to draw with.
+        pntr_script* other = test_script();
+        EQUALS(pntr_script_float(other, "nan", "angle"), 0.0f);
+        STREQUALS(pntr_script_get_error(other), "angle must be a number, got \"nan\"");
+        test_unload(other);
+        other = test_script();
+        EQUALS(pntr_script_float(other, "inf", "angle"), 0.0f);
+        NEQUALS(pntr_script_get_error(other), NULL);
+        test_unload(other);
 
         // Only the first error is kept.
         EQUALS(pntr_script_float(script, NULL, "angle"), 0.0f);

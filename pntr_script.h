@@ -598,7 +598,8 @@ PNTR_SCRIPT_API float pntr_script_float(pntr_script* script, const char* arg, co
     }
     char* end = NULL;
     double value = strtod(arg, &end);
-    if (end == arg || *end != '\0') {
+    // Not a number, infinity, or too big for a float, are all rejected.
+    if (end == arg || *end != '\0' || !(value >= -3.0e38 && value <= 3.0e38)) {
         pntr_script_error(script, "%s must be a number, got \"%s\"", name, arg);
         return 0.0f;
     }
@@ -622,10 +623,13 @@ PNTR_SCRIPT_API float pntr_script_float(pntr_script* script, const char* arg, co
 #define PNTR_SCRIPT_ARC_POINTS 512
 
 /**
- * Rounds to the nearest whole number, away from zero at the halfway point.
+ * Adds an offset to a position, rounded to the nearest whole number, away from zero at the halfway point.
  */
-static int _pntr_script_round(float value) {
-    return (value >= 0.0f) ? (int)(value + 0.5f) : -(int)(-value + 0.5f);
+static int _pntr_script_round(int base, float offset) {
+    // Clamped, so a huge radius or a center near the edge of an int can't overflow.
+    offset = (offset > 1.0e9f) ? 1.0e9f : (offset < -1.0e9f) ? -1.0e9f : offset;
+    long long value = (long long)base + ((offset >= 0.0f) ? (long long)(offset + 0.5f) : -(long long)(-offset + 0.5f));
+    return (value > 1000000000LL) ? 1000000000 : (value < -1000000000LL) ? -1000000000 : (int)value;
 }
 
 static int _pntr_script_hex(char c) {
@@ -1444,15 +1448,13 @@ static const char* _pntr_script_arc(pntr_script* script, int argc, char** argv, 
     // pntr_draw_arc() truncates its points and stops a segment short of the end, so the arc is
     // drawn as a polyline of rounded points instead.
     float sweep = (end > start) ? end - start : start - end;
-    int segments = (int)(radius * sweep * PNTR_SCRIPT_PI / 180.0f / 2.0f) + 4;
-    if (segments >= PNTR_SCRIPT_ARC_POINTS) {
-        segments = PNTR_SCRIPT_ARC_POINTS - 1;
-    }
+    float length = radius * sweep * PNTR_SCRIPT_PI / 180.0f / 2.0f;
+    int segments = (length < (float)(PNTR_SCRIPT_ARC_POINTS - 5)) ? (int)length + 4 : PNTR_SCRIPT_ARC_POINTS - 1;
     pntr_vector points[PNTR_SCRIPT_ARC_POINTS];
     for (int i = 0; i <= segments; i++) {
         float angle = (start + (end - start) * (float)i / (float)segments) * PNTR_SCRIPT_PI / 180.0f;
-        points[i].x = x + _pntr_script_round(radius * PNTR_SCRIPT_COSF(angle));
-        points[i].y = y + _pntr_script_round(radius * PNTR_SCRIPT_SINF(angle));
+        points[i].x = _pntr_script_round(x, radius * PNTR_SCRIPT_COSF(angle));
+        points[i].y = _pntr_script_round(y, radius * PNTR_SCRIPT_SINF(angle));
     }
     pntr_draw_polyline_thick(script->image, points, segments + 1, thickness, color);
     return NULL;
