@@ -316,52 +316,44 @@ void pntr_unload_memory(void* pointer);
 void* pntr_memory_copy(void* destination, void* source, size_t size);
 ```
 
-## Scripts
+## Tcl
 
-[pntr_script.h](pntr_script.h) draws on, checks and saves images with commands, one per line. It's useful for tests with reference images, and for generating images without writing C. Each command replies with `ok` or `error: <reason>`, and errors from a file say which line they're on.
+[extensions/pntr_tcl.h](extensions/pntr_tcl.h) draws on, checks and saves images with [Tcl](https://www.tcl-lang.org/) scripts, through [MicroTCL](https://github.com/RobLoach/MicroTCL). It's useful for tests with reference images, and for generating images without writing C.
 
-```
-# face.txt
+```tcl
+# face.tcl
 clear #87ceeb
 fillcircle 100 105 70 #ffd93b
-fillcircle 75 85 9 black
-fillcircle 125 85 9 black
+foreach x {75 125} {
+    fillcircle $x 85 9 black
+}
 arc 100 105 38 25 155 black 3
-text 76 12 black Hello!
+text 76 12 black "Hello!"
 assert pixel 100 105 #ffd93b
 assert image expected.png 2 diff.png
 screenshot face.png
 ```
 
 ``` c
-#define PNTR_SCRIPT_IMPLEMENTATION
-#include "pntr_script.h"
+#define PNTR_TCL_IMPLEMENTATION
+#include "extensions/pntr_tcl.h"
 
 pntr_image* image = pntr_gen_image_color(200, 200, PNTR_BLACK);
-pntr_script* script = pntr_load_script(image);
-pntr_script_run_file(script, "face.txt");
-pntr_unload_script(script);
-```
-
-Arguments with spaces can be quoted with `"double quotes"` or `{braces}`, like Tcl.
-
-To run scripts without writing C, build the `pntr_script` example, which runs files or stdin against a blank image:
-
-``` bash
-pntr_script --size=200x200 --fail-fast face.txt
-printf 'clear red\nscreenshot red.png\n' | pntr_script
-```
-
-Add your own commands and values. The usage says the command's name and required arguments, and `help` lists them all.
-
-``` c
-static const char* say_hello(pntr_script* script, int argc, char** argv, const char* text) {
-    pntr_script_reply(script, "Hello, %s!", text);
-    return NULL;
+pntr_tcl* tcl = pntr_load_tcl(image);
+if (!pntr_tcl_eval_file(tcl, "face.tcl")) {
+    printf("%s\n", pntr_tcl_error(tcl)); // Like "face.tcl:3: invalid command name "nope""
 }
-
-pntr_script_add_command(script, "say hello <name>", "Reply with a greeting.", say_hello);
+pntr_unload_tcl(tcl);
 ```
+
+To run scripts without writing C, build the `pntr_tcl` example, which runs files or stdin against a blank image:
+
+```bash
+pntr_tcl --size=200x200 face.tcl
+printf 'clear red\nscreenshot red.png\n' | pntr_tcl
+```
+
+Add your own commands with MicroTCL's `TCL_CreateCommand()`, and get the `pntr_tcl` back in them with `pntr_tcl_get()`.
 
 ## Development
 
