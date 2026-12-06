@@ -5329,10 +5329,10 @@ PNTR_API pntr_color pntr_color_tint(pntr_color color, pntr_color tint) {
     }
 
     return PNTR_NEW_COLOR(
-        (unsigned char)(((float)color.rgba.r / 255.0f * (float)tint.rgba.r / 255.0f) * 255.0f),
-        (unsigned char)(((float)color.rgba.g / 255.0f * (float)tint.rgba.g / 255.0f) * 255.0f),
-        (unsigned char)(((float)color.rgba.b / 255.0f * (float)tint.rgba.b / 255.0f) * 255.0f),
-        (unsigned char)(((float)color.rgba.a / 255.0f * (float)tint.rgba.a / 255.0f) * 255.0f)
+        (unsigned char)((unsigned int)color.rgba.r * tint.rgba.r / 255),
+        (unsigned char)((unsigned int)color.rgba.g * tint.rgba.g / 255),
+        (unsigned char)((unsigned int)color.rgba.b * tint.rgba.b / 255),
+        (unsigned char)((unsigned int)color.rgba.a * tint.rgba.a / 255)
     );
 }
 
@@ -5515,7 +5515,8 @@ PNTR_API pntr_color pntr_get_pixel_color(void* srcPtr, pntr_pixelformat srcPixel
  * @see pntr_color_tint()
  */
 PNTR_API void pntr_image_color_tint(pntr_image* image, pntr_color tint) {
-    if (image == NULL) {
+    // A white tint leaves every color as it is.
+    if (image == NULL || tint.value == PNTR_WHITE_VALUE) {
         return;
     }
 
@@ -7846,23 +7847,26 @@ PNTR_API void pntr_draw_image_scaled_rec(pntr_image* dst, pntr_image* src, pntr_
             int xRatio = (srcRect.width << 16) / newWidth + 1;
             int yRatio = (srcRect.height << 16) / newHeight + 1;
 
+            // The columns that land inside the clip, found once rather than at every pixel.
+            // Widened, so a position near the end of the int range can't overflow.
+            int64_t left = (int64_t)posX - offsetXRatio;
+            int xStart = (int)PNTR_MAX((int64_t)0, PNTR_MIN((int64_t)newWidth, (int64_t)dst->clip.x - left));
+            int xEnd = (int)PNTR_MAX((int64_t)0, PNTR_MIN((int64_t)newWidth, (int64_t)dst->clip.x + dst->clip.width - left));
+
             for (int y = 0; y < newHeight; y++) {
                 int yPosition = posY + y - offsetYRatio;
                 if (yPosition < dst->clip.y || yPosition >= dst->clip.y + dst->clip.height) {
                     continue;
                 }
                 int y2 = (y * yRatio) >> 16;
-                for (int x = 0; x < newWidth; x++) {
-                    int xPosition = posX + x - offsetXRatio;
-                    if (xPosition < dst->clip.x || xPosition >= dst->clip.x + dst->clip.width) {
-                        continue;
-                    }
-                    int x2 = (x * xRatio) >> 16;
-                    pntr_color pixel = PNTR_PIXEL(src, srcRect.x + x2, srcRect.y + y2);
+                pntr_color* srcRow = &PNTR_PIXEL(src, srcRect.x, srcRect.y + y2);
+                pntr_color* dstRow = &PNTR_PIXEL(dst, 0, yPosition);
+                for (int x = xStart; x < xEnd; x++) {
+                    pntr_color pixel = srcRow[(x * xRatio) >> 16];
                     if (tint.value != PNTR_WHITE_VALUE) {
                         pixel = pntr_color_tint(pixel, tint);
                     }
-                    pntr_draw_point_unsafe(dst, xPosition, yPosition, pixel);
+                    pntr_blend_color(dstRow + (left + x), pixel);
                 }
             }
         }

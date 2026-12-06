@@ -3927,6 +3927,13 @@ MODULE(pntr, {
             pntr_draw_arc(image, 10, 10, 3.0e9f, 0.0f, 90.0f, 0, PNTR_RED);
             pntr_draw_arc_thick(image, 10, 10, 3.0e9f, 0.0f, 90.0f, 0, 3, PNTR_RED);
 
+            // pntr_draw_image_scaled() used to subtract its offset from each pixel's position.
+            pntr_image* scaled = pntr_gen_image_color(10, 10, PNTR_RED);
+            NEQUALS(scaled, NULL);
+            pntr_draw_image_scaled(image, scaled, INT_MIN, 5, 2.0f, 2.0f, 15.0f, 0.0f, PNTR_FILTER_NEARESTNEIGHBOR, PNTR_WHITE);
+            pntr_draw_image_scaled(image, scaled, far, 5, 2.0f, 2.0f, 0.0f, 0.0f, PNTR_FILTER_NEARESTNEIGHBOR, PNTR_GREEN);
+            pntr_unload_image(scaled);
+
             EQUALS(pntr_test_painted_count(image), 0);
 
             // pntr_image_set_clip() leaves the clip alone when the rectangle it is given
