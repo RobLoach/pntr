@@ -55,7 +55,7 @@ static TCL_Result test_width(TCL* tcl, int argc, const char* argv[], void* userd
     (void)argc;
     (void)argv;
     (void)userdata;
-    return TCL_SetInt(tcl, pntr_tcl_get(tcl)->image->width);
+    return TCL_SetResultInt(tcl, pntr_tcl_get(tcl)->image->width);
 }
 
 MODULE(pntr_tcl, {
@@ -263,7 +263,7 @@ MODULE(pntr_tcl, {
 
     IT("the application's own commands", {
         pntr_tcl* tcl = test_tcl();
-        EQUALS(TCL_CreateCommand(tcl->tcl, "width", test_width, NULL, NULL), 1);
+        EQUALS(TCL_CreateCommand(tcl->tcl, "width", test_width, NULL, NULL), TCL_OK);
         EQUALS(pntr_tcl_eval(tcl, "expr {[width] * 2}"), true);
         STREQUALS(pntr_tcl_error(tcl), "64");
         test_unload(tcl);

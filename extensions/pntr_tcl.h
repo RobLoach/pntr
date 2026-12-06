@@ -290,14 +290,14 @@ static void _pntr_tcl_puts(TCL* tcl, const char* text, size_t length, void* user
  */
 static TCL_Result _pntr_tcl_args(TCL* tcl, int argc, int minimum, int maximum, const char* usage) {
     if (argc - 1 < minimum || (maximum >= 0 && argc - 1 > maximum)) {
-        return TCL_Error(tcl, "wrong # args: should be \"%s\"", usage);
+        return TCL_WrongArgs(tcl, usage);
     }
     return TCL_OK;
 }
 
 PNTR_API TCL_Result pntr_tcl_get_int(TCL* tcl, const char* text, int* value) {
     int number = 0;
-    if (TCL_GetInt(tcl, text, &number) != TCL_OK) {
+    if (TCL_ParseInt(tcl, text, &number) != TCL_OK) {
         return TCL_ERROR;
     }
     if (number > 1000000000 || number < -1000000000) {
@@ -556,7 +556,7 @@ static TCL_Result _pntr_tcl_fillellipse(TCL* tcl, int argc, const char* argv[], 
 static TCL_Result _pntr_tcl_points(TCL* tcl, int argc, const char* argv[], pntr_tcl* state, int minimum, bool thick, int kind, const char* usage) {
     pntr_color color;
     if (argc < 2 || pntr_tcl_get_color(tcl, argv[1], &color) != TCL_OK) {
-        return (argc < 2) ? TCL_Error(tcl, "wrong # args: should be \"%s\"", usage) : TCL_ERROR;
+        return (argc < 2) ? TCL_WrongArgs(tcl, usage) : TCL_ERROR;
     }
     int first = (thick && argc % 2 == 1) ? 3 : 2;
     int thickness = 1;
@@ -565,7 +565,7 @@ static TCL_Result _pntr_tcl_points(TCL* tcl, int argc, const char* argv[], pntr_
     }
     int count = (argc - first) / 2;
     if (count < minimum || (argc - first) % 2 != 0 || count > PNTR_TCL_MAX_POINTS) {
-        return TCL_Error(tcl, "wrong # args: should be \"%s\"", usage);
+        return TCL_WrongArgs(tcl, usage);
     }
 
     pntr_vector points[PNTR_TCL_MAX_POINTS];
@@ -606,7 +606,7 @@ static TCL_Result _pntr_tcl_arc(TCL* tcl, int argc, const char* argv[], void* us
     pntr_color color = PNTR_BLANK;
     int thickness = 1;
     if (_pntr_tcl_args(tcl, argc, 6, 7, "arc x y radius start end color ?thickness?") != TCL_OK || _pntr_tcl_ints(tcl, argv, 1, 2, v) != TCL_OK ||
-        TCL_GetFloat(tcl, argv[3], &radius) != TCL_OK || TCL_GetFloat(tcl, argv[4], &start) != TCL_OK || TCL_GetFloat(tcl, argv[5], &end) != TCL_OK ||
+        TCL_ParseFloat(tcl, argv[3], &radius) != TCL_OK || TCL_ParseFloat(tcl, argv[4], &start) != TCL_OK || TCL_ParseFloat(tcl, argv[5], &end) != TCL_OK ||
         pntr_tcl_get_color(tcl, argv[6], &color) != TCL_OK || (argc > 7 && pntr_tcl_get_int(tcl, argv[7], &thickness) != TCL_OK)) {
         return TCL_ERROR;
     }
@@ -702,7 +702,7 @@ static TCL_Result _pntr_tcl_font(TCL* tcl, int argc, const char* argv[], void* u
         else {
             // A BMFont image, followed by the characters it has.
             if (argc < 3) {
-                return TCL_Error(tcl, "wrong # args: should be \"font file characters\"");
+                return TCL_WrongArgs(tcl, "font file characters");
             }
             font = pntr_load_font_bmf(argv[1], argv[2]);
             if (font == NULL) {
@@ -942,7 +942,7 @@ static TCL_Result _pntr_tcl_assert(TCL* tcl, int argc, const char* argv[], void*
         return TCL_ERROR;
     }
     int truth = 0;
-    if (TCL_EvalExpr(tcl, argv[1]) != TCL_OK || TCL_GetBoolean(tcl, TCL_GetResult(tcl), &truth) != TCL_OK) {
+    if (TCL_EvalExpr(tcl, argv[1]) != TCL_OK || TCL_GetResultBoolean(tcl, &truth) != TCL_OK) {
         return TCL_ERROR;
     }
     if (!truth) {
@@ -1094,7 +1094,7 @@ PNTR_API pntr_tcl* pntr_load_tcl(pntr_image* image) {
         {"source", _pntr_tcl_source},
     };
     for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
-        if (!TCL_CreateCommand(state->tcl, commands[i].name, commands[i].func, state, NULL)) {
+        if (TCL_CreateCommand(state->tcl, commands[i].name, commands[i].func, state, NULL) != TCL_OK) {
             pntr_unload_tcl(state);
             return NULL;
         }
