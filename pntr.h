@@ -3613,23 +3613,27 @@ static void _pntr_draw_ellipse_points(pntr_image* dst, int centerX, int centerY,
         return;
     }
 
-    long rx2 = (long)radiusX * radiusX;
-    long ry2 = (long)radiusY * radiusY;
-    long x = 0, y = radiusY;
-    long dx = 0, dy = 2 * rx2 * y;
-    long p = (long)((float)ry2 - (float)(rx2 * radiusY) + 0.25f * (float)rx2);
+    // The position is in ints, and the points are clamped to an int when added to the center,
+    // rather than overflowing. The squared radii and the sums built from them grow with the
+    // radius cubed, so they are 64-bit everywhere, unlike long, which is 32-bit on Windows. Their
+    // product grows with the radius to the fourth, past even 64 bits, so it's a double.
+    int64_t rx2 = (int64_t)radiusX * radiusX;
+    int64_t ry2 = (int64_t)radiusY * radiusY;
+    int x = 0, y = radiusY;
+    int64_t dx = 0, dy = 2 * rx2 * y;
+    int64_t p = (int64_t)((float)ry2 - (float)(rx2 * radiusY) + 0.25f * (float)rx2);
 
     // Mirroring collapses on the axes, so the points that would repeat there are skipped
     // rather than painted again, which a semi-transparent color would blend twice.
     while (dx < dy) {
-        _pntr_draw_thick_point(dst, (int)(centerX + x), (int)(centerY + y), thickness, color);
+        _pntr_draw_thick_point(dst, _pntr_add_clamped(centerX, x), _pntr_add_clamped(centerY, y), thickness, color);
         if (x != 0) {
-            _pntr_draw_thick_point(dst, (int)(centerX - x), (int)(centerY + y), thickness, color);
+            _pntr_draw_thick_point(dst, _pntr_add_clamped(centerX, -x), _pntr_add_clamped(centerY, y), thickness, color);
         }
         if (y != 0) {
-            _pntr_draw_thick_point(dst, (int)(centerX + x), (int)(centerY - y), thickness, color);
+            _pntr_draw_thick_point(dst, _pntr_add_clamped(centerX, x), _pntr_add_clamped(centerY, -y), thickness, color);
             if (x != 0) {
-                _pntr_draw_thick_point(dst, (int)(centerX - x), (int)(centerY - y), thickness, color);
+                _pntr_draw_thick_point(dst, _pntr_add_clamped(centerX, -x), _pntr_add_clamped(centerY, -y), thickness, color);
             }
         }
         x++;
@@ -3643,16 +3647,16 @@ static void _pntr_draw_ellipse_points(pntr_image* dst, int centerX, int centerY,
         }
     }
 
-    p = (long)((float)ry2 * ((float)x + 0.5f) * ((float)x + 0.5f) + (float)rx2 * (float)(y - 1) * (float)(y - 1) - (float)(rx2 * ry2));
+    p = (int64_t)((float)ry2 * ((float)x + 0.5f) * ((float)x + 0.5f) + (float)rx2 * (float)(y - 1) * (float)(y - 1) - (float)((double)rx2 * (double)ry2));
     while (y >= 0) {
-        _pntr_draw_thick_point(dst, (int)(centerX + x), (int)(centerY + y), thickness, color);
+        _pntr_draw_thick_point(dst, _pntr_add_clamped(centerX, x), _pntr_add_clamped(centerY, y), thickness, color);
         if (x != 0) {
-            _pntr_draw_thick_point(dst, (int)(centerX - x), (int)(centerY + y), thickness, color);
+            _pntr_draw_thick_point(dst, _pntr_add_clamped(centerX, -x), _pntr_add_clamped(centerY, y), thickness, color);
         }
         if (y != 0) {
-            _pntr_draw_thick_point(dst, (int)(centerX + x), (int)(centerY - y), thickness, color);
+            _pntr_draw_thick_point(dst, _pntr_add_clamped(centerX, x), _pntr_add_clamped(centerY, -y), thickness, color);
             if (x != 0) {
-                _pntr_draw_thick_point(dst, (int)(centerX - x), (int)(centerY - y), thickness, color);
+                _pntr_draw_thick_point(dst, _pntr_add_clamped(centerX, -x), _pntr_add_clamped(centerY, -y), thickness, color);
             }
         }
         y--;
@@ -3709,20 +3713,23 @@ static void _pntr_draw_ellipse_spans(pntr_image* dst, int centerX, int centerY, 
         return;
     }
 
-    long rx2 = (long)radiusX * radiusX;
-    long ry2 = (long)radiusY * radiusY;
-    long x = 0, y = radiusY;
-    long dx = 0, dy = 2 * rx2 * y;
-    long p = (long)((float)ry2 - (float)(rx2 * radiusY) + 0.25f * (float)rx2);
+    // The position is in ints. The squared radii and the sums built from them grow with the
+    // radius cubed, so they are 64-bit everywhere, unlike long, which is 32-bit on Windows. Their
+    // product grows with the radius to the fourth, past even 64 bits, so it's a double.
+    int64_t rx2 = (int64_t)radiusX * radiusX;
+    int64_t ry2 = (int64_t)radiusY * radiusY;
+    int x = 0, y = radiusY;
+    int64_t dx = 0, dy = 2 * rx2 * y;
+    int64_t p = (int64_t)((float)ry2 - (float)(rx2 * radiusY) + 0.25f * (float)rx2);
 
     // The row being measured, and how far out the outline has reached on it. The walk only
     // ever steps outwards and downwards, so the last point it visits on a row is also the
     // furthest, and every row from radiusY down to zero is visited exactly once.
-    long row = y, widest = 0;
+    int row = y, widest = 0;
 
     while (dx < dy) {
         if (y != row) {
-            _pntr_draw_ellipse_span(dst, centerX, centerY, (int)row, (int)widest, color);
+            _pntr_draw_ellipse_span(dst, centerX, centerY, row, widest, color);
             row = y;
         }
         widest = x;
@@ -3738,10 +3745,10 @@ static void _pntr_draw_ellipse_spans(pntr_image* dst, int centerX, int centerY, 
         }
     }
 
-    p = (long)((float)ry2 * ((float)x + 0.5f) * ((float)x + 0.5f) + (float)rx2 * (float)(y - 1) * (float)(y - 1) - (float)(rx2 * ry2));
+    p = (int64_t)((float)ry2 * ((float)x + 0.5f) * ((float)x + 0.5f) + (float)rx2 * (float)(y - 1) * (float)(y - 1) - (float)((double)rx2 * (double)ry2));
     while (y >= 0) {
         if (y != row) {
-            _pntr_draw_ellipse_span(dst, centerX, centerY, (int)row, (int)widest, color);
+            _pntr_draw_ellipse_span(dst, centerX, centerY, row, widest, color);
             row = y;
         }
         widest = x;
@@ -3758,7 +3765,7 @@ static void _pntr_draw_ellipse_spans(pntr_image* dst, int centerX, int centerY, 
     }
 
     // The center row is still waiting, since there is no next row to flush it.
-    _pntr_draw_ellipse_span(dst, centerX, centerY, (int)row, (int)widest, color);
+    _pntr_draw_ellipse_span(dst, centerX, centerY, row, widest, color);
 }
 
 /**
