@@ -3785,6 +3785,24 @@ MODULE(pntr, {
             }
         });
 
+        IT("pntr_draw_ellipse() and pntr_draw_ellipse_fill() with huge radii", {
+            // The squared radii multiplied together pass even 64 bits, which overflowed when
+            // they were longs, and long is only 32-bit on Windows, where far smaller ones did.
+            pntr_image* image = pntr_test_canvas(40, 40);
+            NEQUALS(image, NULL);
+
+            // The outline is far beyond the canvas, so nothing is painted.
+            pntr_draw_ellipse(image, 20, 20, 100000, 100000, PNTR_RED);
+            pntr_rectangle nothing = pntr_test_painted_bounds(image, PNTR_TEST_BACKGROUND);
+            EQUALS(nothing.width, 0);
+
+            // The fill covers all of it.
+            pntr_draw_ellipse_fill(image, 20, 20, 100000, 100000, PNTR_RED);
+            COLOREQUALS(pntr_image_get_color(image, 0, 0), PNTR_RED);
+            COLOREQUALS(pntr_image_get_color(image, 39, 39), PNTR_RED);
+            pntr_unload_image(image);
+        });
+
         IT("pntr_draw_ellipse_fill() reaches pntr_draw_ellipse()", {
             pntr_image* outline = pntr_test_canvas(40, 40);
             pntr_image* fill = pntr_test_canvas(40, 40);

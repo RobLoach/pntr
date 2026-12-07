@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **Ellipses with large radii no longer overflow.** `pntr_draw_ellipse()`, `pntr_draw_ellipse_thick()` and `pntr_draw_ellipse_fill()` kept their squared radii in a `long`, which is 32-bit on Windows, where it overflowed from a radius of about 215. They're `int64_t` now, with the positions in `int`.
 - **pntr compiles with clang under `-Werror`.** clang's `-Wimplicit-int-float-conversion` caught ints compared against floats in `_pntr_ceilf()`, the TrueType `pow()` fallback, `PNTR_FMODF()` and the rotated image drawing, and the `-Wmaybe-uninitialized` pragma for stb_image is now gcc-only.
 - **Failed image allocations no longer dereference `NULL`.** `pntr_image_from_pixelformat()` checks the new image for the 32-bit formats like it does for the others, and `pntr_cute_png_save_image_to_memory()` and `pntr_cute_png_load_image_from_memory()` refuse `NULL` with `PNTR_ERROR_INVALID_ARGS`.
 - **Image sizes can't overflow an int.** `pntr_new_image()`, `pntr_get_pixel_data_size()` and `pntr_load_font_ttf_from_memory()` refuse sizes over `INT_MAX` bytes with `PNTR_ERROR_INVALID_ARGS`, where `pntr_new_image(0x40000000, 1)` used to return an empty image.
