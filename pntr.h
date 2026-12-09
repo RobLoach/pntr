@@ -4709,45 +4709,14 @@ static int _pntr_disc_walk_row(_pntr_disc_walk* walk, int y) {
 }
 
 /**
- * The bounds and corners of a filled rounded rectangle, walked a row at a time.
- *
- * @details The rectangle covers `left` through `right` and `top` through `bottom`
- * inclusive. The corners are the top left, top right, bottom left and bottom right, and
- * their radii have to be clamped already, the way _pntr_rectangle_rounded_radius() does.
- * Everything is widened, because the edges of a rectangle near the end of the int range
- * can sit past it.
- *
- * @internal
- */
-typedef struct _pntr_rounded_rows {
-    int64_t left;
-    int64_t top;
-    int64_t right;
-    int64_t bottom;
-    _pntr_disc_walk corners[4];
-} _pntr_rounded_rows;
-
-/**
- * Sets up a rounded rectangle to be walked a row at a time.
- *
- * @internal
- */
-static void _pntr_rounded_rows_init(_pntr_rounded_rows* rect, int64_t left, int64_t top, int64_t right, int64_t bottom, int topLeftRadius, int topRightRadius, int bottomLeftRadius, int bottomRightRadius) {
-    int radii[4] = {topLeftRadius, topRightRadius, bottomLeftRadius, bottomRightRadius};
-    rect->left = left;
-    rect->top = top;
-    rect->right = right;
-    rect->bottom = bottom;
-    for (int i = 0; i < 4; i++) {
-        rect->corners[i].radius = radii[i];
-        rect->corners[i].y = -1;
-    }
-}
-
-/**
  * Finds the columns that a filled rounded rectangle covers on one of its rows.
  *
- * @details `row` has to be one of the rectangle's rows. Clamped radii keep the rows of the
+ * @details The rectangle covers `left` through `right` and `top` through `bottom`
+ * inclusive, widened because the edges of a rectangle near the end of the int range can
+ * sit past it. `corners` are the top left, top right, bottom left and bottom right, with
+ * their radii clamped the way _pntr_rectangle_rounded_radius() does.
+ *
+ * `row` has to be one of the rectangle's rows. Clamped radii keep the rows of the
  * top corners apart from the rows of the bottom corners, so a row runs through at most one
  * corner on each side. A row that runs through a corner reaches out to the furthest pixel
  * that is still inside that corner's disc, which is the same pixel
@@ -4760,23 +4729,21 @@ static void _pntr_rounded_rows_init(_pntr_rounded_rows* rect, int64_t left, int6
  *
  * @internal
  */
-static void _pntr_rectangle_rounded_row(_pntr_rounded_rows* rect, int64_t row, int64_t* start, int64_t* end) {
-    _pntr_disc_walk* corners = rect->corners;
-
-    *start = rect->left;
-    if (row - rect->top < (int64_t)corners[0].radius) {
-        *start += corners[0].radius - _pntr_disc_walk_row(&corners[0], (int)(rect->top + corners[0].radius - row));
+static void _pntr_rectangle_rounded_row(int64_t left, int64_t top, int64_t right, int64_t bottom, _pntr_disc_walk* corners, int64_t row, int64_t* start, int64_t* end) {
+    *start = left;
+    if (row - top < (int64_t)corners[0].radius) {
+        *start += corners[0].radius - _pntr_disc_walk_row(&corners[0], (int)(top + corners[0].radius - row));
     }
-    else if (rect->bottom - row < (int64_t)corners[2].radius) {
-        *start += corners[2].radius - _pntr_disc_walk_row(&corners[2], (int)(row - rect->bottom + corners[2].radius));
+    else if (bottom - row < (int64_t)corners[2].radius) {
+        *start += corners[2].radius - _pntr_disc_walk_row(&corners[2], (int)(row - bottom + corners[2].radius));
     }
 
-    *end = rect->right;
-    if (row - rect->top < (int64_t)corners[1].radius) {
-        *end -= corners[1].radius - _pntr_disc_walk_row(&corners[1], (int)(rect->top + corners[1].radius - row));
+    *end = right;
+    if (row - top < (int64_t)corners[1].radius) {
+        *end -= corners[1].radius - _pntr_disc_walk_row(&corners[1], (int)(top + corners[1].radius - row));
     }
-    else if (rect->bottom - row < (int64_t)corners[3].radius) {
-        *end -= corners[3].radius - _pntr_disc_walk_row(&corners[3], (int)(row - rect->bottom + corners[3].radius));
+    else if (bottom - row < (int64_t)corners[3].radius) {
+        *end -= corners[3].radius - _pntr_disc_walk_row(&corners[3], (int)(row - bottom + corners[3].radius));
     }
 }
 
@@ -4811,23 +4778,26 @@ static void _pntr_draw_row_span(pntr_image* dst, int row, int rows, int64_t star
 }
 
 /**
- * Draws one row of a thick rounded rectangle's band: the part of the row that `outer`
- * covers, less the part that `hole` covers, if there is a hole.
+ * Draws one row of a thick rounded rectangle's band: the part of the row that the
+ * rectangle covers, less the part that the hole `thickness` pixels in from every side
+ * covers, if there is a hole.
+ *
+ * @details `corners` are the rectangle's four corners, followed by the hole's.
  *
  * @internal
  */
-static void _pntr_draw_rectangle_thick_rounded_row(pntr_image* dst, _pntr_rounded_rows* outer, _pntr_rounded_rows* hole, int64_t row, pntr_color color) {
+static void _pntr_draw_rectangle_thick_rounded_row(pntr_image* dst, int64_t left, int64_t top, int64_t right, int64_t bottom, int thickness, bool hole, _pntr_disc_walk* corners, int64_t row, pntr_color color) {
     int64_t start, end;
-    _pntr_rectangle_rounded_row(outer, row, &start, &end);
+    _pntr_rectangle_rounded_row(left, top, right, bottom, corners, row, &start, &end);
 
-    if (hole == NULL || row < hole->top || row > hole->bottom) {
+    if (!hole || row < top + thickness || row > bottom - thickness) {
         _pntr_draw_row_span(dst, (int)row, 1, start, end, color);
         return;
     }
 
     // Either side of the hole.
     int64_t holeStart, holeEnd;
-    _pntr_rectangle_rounded_row(hole, row, &holeStart, &holeEnd);
+    _pntr_rectangle_rounded_row(left + thickness, top + thickness, right - thickness, bottom - thickness, corners + 4, row, &holeStart, &holeEnd);
     _pntr_draw_row_span(dst, (int)row, 1, start, holeStart - 1, color);
     _pntr_draw_row_span(dst, (int)row, 1, holeEnd + 1, end, color);
 }
@@ -4896,21 +4866,16 @@ PNTR_API void pntr_draw_rectangle_thick_rounded(pntr_image* dst, int x, int y, i
     int64_t right = left + (int64_t)width - 1;
     int64_t bottom = top + (int64_t)height - 1;
 
-    _pntr_rounded_rows outer;
-    _pntr_rounded_rows_init(&outer, left, top, right, bottom, topLeftRadius, topRightRadius, bottomLeftRadius, bottomRightRadius);
-
     // The hole shares its corners' centers with the rectangle, which is what keeps the
     // band the same thickness around them. Its corners are each `thickness` smaller, which
     // the radii being clamped to the rectangle already keeps inside the hole.
-    _pntr_rounded_rows holeRows;
-    _pntr_rounded_rows* hole = NULL;
-    if ((int64_t)width > 2 * (int64_t)thickness && (int64_t)height > 2 * (int64_t)thickness) {
-        hole = &holeRows;
-        _pntr_rounded_rows_init(hole, left + thickness, top + thickness, right - thickness, bottom - thickness,
-            PNTR_MAX(topLeftRadius - thickness, 0),
-            PNTR_MAX(topRightRadius - thickness, 0),
-            PNTR_MAX(bottomLeftRadius - thickness, 0),
-            PNTR_MAX(bottomRightRadius - thickness, 0));
+    bool hole = (int64_t)width > 2 * (int64_t)thickness && (int64_t)height > 2 * (int64_t)thickness;
+    int radii[4] = {topLeftRadius, topRightRadius, bottomLeftRadius, bottomRightRadius};
+    _pntr_disc_walk corners[8];
+    for (int i = 0; i < 4; i++) {
+        corners[i].radius = radii[i];
+        corners[i + 4].radius = PNTR_MAX(radii[i] - thickness, 0);
+        corners[i].y = corners[i + 4].y = -1;
     }
 
     // Only the rows inside the clip are walked, so a huge rectangle that is mostly off the
@@ -4924,7 +4889,7 @@ PNTR_API void pntr_draw_rectangle_thick_rounded(pntr_image* dst, int x, int y, i
 
     // Between the corners, both sides of the hole run straight down, so those rows are
     // drawn as two bars rather than a row at a time.
-    if (hole != NULL) {
+    if (hole) {
         int64_t middleTop = top + PNTR_MAX(PNTR_MAX(topLeftRadius, topRightRadius), thickness);
         int64_t middleBottom = bottom - PNTR_MAX(PNTR_MAX(bottomLeftRadius, bottomRightRadius), thickness);
         int64_t barTop = PNTR_MAX(middleTop, firstRow);
@@ -4941,10 +4906,10 @@ PNTR_API void pntr_draw_rectangle_thick_rounded(pntr_image* dst, int x, int y, i
     // Walked out from the middle, so each corner steps from one row to the next rather
     // than taking a square root on every row.
     for (int64_t row = PNTR_MIN(upperLast, lastRow); row >= firstRow; row--) {
-        _pntr_draw_rectangle_thick_rounded_row(dst, &outer, hole, row, color);
+        _pntr_draw_rectangle_thick_rounded_row(dst, left, top, right, bottom, thickness, hole, corners, row, color);
     }
     for (int64_t row = PNTR_MAX(lowerFirst, firstRow); row <= lastRow; row++) {
-        _pntr_draw_rectangle_thick_rounded_row(dst, &outer, hole, row, color);
+        _pntr_draw_rectangle_thick_rounded_row(dst, left, top, right, bottom, thickness, hole, corners, row, color);
     }
 }
 
