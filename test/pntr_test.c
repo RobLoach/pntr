@@ -5445,12 +5445,8 @@ MODULE(pntr, {
                         pntr_draw_rectangle_thick_rounded(image, 1, 1, width, height, radius, topRight, bottomLeft, bottomRight, 2, color);
                     }
 
-                    // Rings drawn one pixel further in can leave a pixel between them
-                    // unpainted, so only a single outline is checked for its inside.
                     EQUALS(pntr_test_regions(image, true), 1);
-                    if (shape < 4) {
-                        EQUALS(pntr_test_regions(image, false), 2);
-                    }
+                    EQUALS(pntr_test_regions(image, false), 2);
 
                     int loose = 0;
                     int twice = 0;
@@ -5481,6 +5477,144 @@ MODULE(pntr, {
                     pntr_unload_image(image);
                 }
             }
+        });
+
+        IT("pntr_draw_rectangle_thick_rounded() paints a solid band", {
+            // Drawn as rings one pixel further in from each other, the corners left single
+            // pixels between two rings unpainted. The band is everything the rectangle's
+            // fill covers, less the fill of the hole in the middle, so what's left unpainted
+            // is the outside and the hole, and nothing between them. Each corner of the fill
+            // is checked against pntr_draw_rectangle_rounded_fill() with that corner's
+            // radius, and each pixel is painted once, which the translucent color shows.
+            // Without blending, a translucent color isn't drawn, so opaque stands in for it.
+            pntr_color color = pntr_alphablend() ? pntr_new_color(255, 0, 0, 100) : PNTR_RED;
+            pntr_image* once = pntr_test_canvas(1, 1);
+            NEQUALS(once, NULL);
+            pntr_draw_point(once, 0, 0, color);
+            pntr_color single = pntr_image_get_color(once, 0, 0);
+            pntr_unload_image(once);
+
+            for (int radius = 0; radius <= 40; radius++) {
+                // Square, taller than wide, small enough to clamp the radius, and mixed
+                // radii, both roomy and small enough to clamp.
+                int widths[5] = {radius * 2 + 10, radius * 2 + 10, 12, radius * 2 + 21, 16};
+                int heights[5] = {radius * 2 + 10, radius * 2 + 17, 9, radius * 2 + 14, 13};
+                for (int shape = 0; shape < 5; shape++) {
+                    int width = widths[shape];
+                    int height = heights[shape];
+                    bool mixed = shape >= 3;
+                    int radii[4] = {radius, mixed ? radius / 2 : radius, mixed ? 0 : radius, mixed ? radius + 3 : radius};
+
+                    // The fill each corner is checked against, and the box of pixels that
+                    // corner covers, from the radius it's clamped to.
+                    pntr_image* fills[4];
+                    int boxes[4];
+                    int smallest = (width < height) ? width : height;
+                    for (int corner = 0; corner < 4; corner++) {
+                        fills[corner] = pntr_test_canvas(width + 2, height + 2);
+                        NEQUALS(fills[corner], NULL);
+                        pntr_draw_rectangle_rounded_fill(fills[corner], 1, 1, width, height, radii[corner], PNTR_RED);
+                        boxes[corner] = PNTR_MIN(radii[corner], PNTR_MAX((smallest - 2) / 2, 0)) + 1;
+                    }
+
+                    pntr_image* outline = pntr_test_canvas(width + 2, height + 2);
+                    NEQUALS(outline, NULL);
+                    pntr_draw_rectangle_rounded(outline, 1, 1, width, height, radii[0], radii[1], radii[2], radii[3], color);
+
+                    for (int thickness = 1; thickness <= 6; thickness++) {
+                        pntr_image* image = pntr_test_canvas(width + 2, height + 2);
+                        NEQUALS(image, NULL);
+                        pntr_draw_rectangle_thick_rounded(image, 1, 1, width, height, radii[0], radii[1], radii[2], radii[3], thickness, color);
+
+                        // A thickness of one is the outline, and anything thicker starts
+                        // from it.
+                        EQUALS(pntr_test_uncovered(outline, image), 0);
+                        if (thickness == 1) {
+                            int different = 0;
+                            for (int y = 0; y < height + 2; y++) {
+                                for (int x = 0; x < width + 2; x++) {
+                                    if (pntr_image_get_color(image, x, y).value != pntr_image_get_color(outline, x, y).value) {
+                                        different++;
+                                    }
+                                }
+                            }
+                            EQUALS(different, 0);
+                        }
+
+                        // The outside and the hole, or only the outside once the band reaches
+                        // the middle and fills it.
+                        bool hole = width > thickness * 2 && height > thickness * 2;
+                        int unpainted = hole ? 2 : 1;
+                        EQUALS(pntr_test_regions(image, true), 1);
+                        EQUALS(pntr_test_regions(image, false), unpainted);
+
+                        int outside = 0;
+                        int unfilled = 0;
+                        int twice = 0;
+                        for (int y = 0; y < height + 2; y++) {
+                            for (int x = 0; x < width + 2; x++) {
+                                int left = x - 1;
+                                int top = y - 1;
+                                int right = width - x;
+                                int bottom = height - y;
+                                bool inside = left >= 0 && top >= 0 && right >= 0 && bottom >= 0;
+                                if (inside && left < boxes[0] && top < boxes[0]) {
+                                    inside = pntr_test_painted(fills[0], x, y);
+                                }
+                                else if (inside && right < boxes[1] && top < boxes[1]) {
+                                    inside = pntr_test_painted(fills[1], x, y);
+                                }
+                                else if (inside && left < boxes[2] && bottom < boxes[2]) {
+                                    inside = pntr_test_painted(fills[2], x, y);
+                                }
+                                else if (inside && right < boxes[3] && bottom < boxes[3]) {
+                                    inside = pntr_test_painted(fills[3], x, y);
+                                }
+
+                                bool painted = pntr_test_painted(image, x, y);
+                                if (painted && !inside) {
+                                    outside++;
+                                }
+                                if (!painted && inside && !hole) {
+                                    unfilled++;
+                                }
+                                if (painted && pntr_image_get_color(image, x, y).value != single.value) {
+                                    twice++;
+                                }
+                            }
+                        }
+                        EQUALS(outside, 0);
+                        EQUALS(unfilled, 0);
+                        EQUALS(twice, 0);
+
+                        pntr_unload_image(image);
+                    }
+
+                    pntr_unload_image(outline);
+                    for (int corner = 0; corner < 4; corner++) {
+                        pntr_unload_image(fills[corner]);
+                    }
+                }
+            }
+        });
+
+        IT("pntr_draw_rectangle_thick_rounded() with a huge radius mostly off the image", {
+            // Only the rows that land on the image are drawn, and only the band's left edge
+            // reaches it, a whole thickness wide.
+            pntr_image* image = pntr_test_canvas(100, 100);
+            NEQUALS(image, NULL);
+            pntr_draw_rectangle_thick_rounded(image, 10, -500000, 1000000, 1000000, 400000, 400000, 400000, 400000, 10, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 10 * 100);
+            EQUALS(pntr_test_painted(image, 10, 50), true);
+            EQUALS(pntr_test_painted(image, 19, 50), true);
+            EQUALS(pntr_test_painted(image, 20, 50), false);
+
+            // A thickness past the middle fills the whole rectangle.
+            pntr_clear_background(image, PNTR_TEST_BACKGROUND);
+            pntr_draw_rectangle_thick_rounded(image, -500000, -500000, 1000000, 1000000, 400000, 400000, 400000, 400000, INT_MAX, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 100 * 100);
+
+            pntr_unload_image(image);
         });
 
         IT("pntr_draw_rectangle_rounded() with a huge radius mostly off the image", {
