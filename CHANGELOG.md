@@ -12,9 +12,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `pntr_draw_image_flipped_tint()` and `pntr_draw_image_flipped_tint_rec()`, which draw an image flipped or transposed and tinted in one pass.
 - `PNTR_PIXELFORMAT_RGB565`, a 16-bit pixel format with one `uint16_t` per pixel, for `pntr_image_to_pixelformat()` and `pntr_image_from_pixelformat()` ([#167]).
 - `PNTR_MAX_ARC_SEGMENTS`, the most segments an arc picks for itself. Defaults to `64`.
+- `pntr_image_get_width()`, `pntr_image_get_height()`, `pntr_image_get_pitch()` and `pntr_image_get_data()`, so bindings like JavaScript can read an image without knowing the layout of `pntr_image`. Each returns `0` or `NULL` for a `NULL` image.
+- `examples/web`, which draws with pntr in WebAssembly and shows it on a canvas. CI builds it with Emscripten.
 
 ### Changed
 
+- **pntr exports itself under Emscripten.** When `__EMSCRIPTEN__` is defined and `PNTR_API` isn't, `PNTR_API` is now `__attribute__((used))`, which is what `EMSCRIPTEN_KEEPALIVE` expands to, so every pntr function is callable from JavaScript as `Module._pntr_*()` without listing it in `EXPORTED_FUNCTIONS`. Nothing changes on other platforms.
+
+  **What to do:** nothing, unless the larger build matters: every pntr function is now kept in it. Define `PNTR_API` as empty before including `pntr.h` to let the linker drop the ones you don't call.
 - **Updated the vendored dependencies**: stb_image 2.34, stb_image_write 1.19, stb_truetype 1.28, cute_png 1.06 and the latest utf8.h. stb_image_write now fixes the JPEG encoder's signed shift itself, so pntr's local patch for it is gone; cute_png carries a new one, since 1.06 repeats a typedef that C99 rejects.
 - **`pntr_draw_arc_thick()` and `pntr_draw_arc_fill()` reach `endAngle`.** `segments` is now the number of lines, through `segments + 1` points, so a thick `0` to `360` arc closes. `pntr_draw_arc()` stays half-open.
 - **A `segments` of zero or less picks a count** in all three arc functions, capped at `PNTR_MAX_ARC_SEGMENTS`, rather than drawing nothing.

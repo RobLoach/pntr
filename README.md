@@ -26,6 +26,14 @@ int main() {
 [![Example: Fonts](examples/pntr_examples_fonts.png)](examples/pntr_examples_fonts.h)
 [![Example: Sprite](examples/pntr_examples_sprite.png)](examples/pntr_examples_sprite.h)
 
+[examples/web](examples/web) draws with *pntr* in WebAssembly and puts the image on a canvas. Under [Emscripten](https://emscripten.org), every *pntr* function is exported to JavaScript by default, as `Module._pntr_new_image()` and so on:
+
+``` bash
+emcmake cmake -S examples/web -B build-web
+cmake --build build-web
+python3 -m http.server -d build-web
+```
+
 ## Features
 
 - Draw rectangles, circles, ellipses, triangles, lines, arcs, etc
@@ -126,6 +134,10 @@ pntr_image* pntr_image_copy(pntr_image* image);
 pntr_image* pntr_image_from_image(pntr_image* image, int x, int y, int width, int height);
 pntr_image* pntr_image_subimage(pntr_image* image, int x, int y, int width, int height);
 void pntr_unload_image(pntr_image* image);
+int pntr_image_get_width(pntr_image* image);
+int pntr_image_get_height(pntr_image* image);
+int pntr_image_get_pitch(pntr_image* image);
+pntr_color* pntr_image_get_data(pntr_image* image);
 pntr_image* pntr_load_image(const char* fileName);
 pntr_image* pntr_load_image_from_memory(pntr_image_type type, const unsigned char* fileData, unsigned int dataSize);
 pntr_image* pntr_image_from_pixelformat(const void* data, int width, int height, pntr_pixelformat pixelFormat);

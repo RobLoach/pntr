@@ -27,7 +27,9 @@ on:
 #   3. The examples are never built: -DPNTR_BUILD_EXAMPLES=false everywhere. They are
 #      screenshot generators whose output is already committed to the repository, and
 #      nothing here needs them. Leaving them off is what keeps this job fast. Deliberate
-#      -- please do not helpfully turn them back on.
+#      -- please do not helpfully turn them back on. examples/web is the one exception, and
+#      it is not one of them: a single file with its own CMakeLists.txt that the WebAssembly
+#      step builds to check the Emscripten build, never touched by PNTR_BUILD_EXAMPLES.
 
 jobs:
   build:
@@ -173,3 +175,20 @@ jobs:
           gcc -std=c99 $WARNINGS -D$config= -DPNTR_IMPLEMENTATION= -c -x c pntr.h -o /dev/null
           echo "::endgroup::"
         done
+
+    - name: Install Emscripten
+      # Pinned, like the vendored headers, so a new emsdk release can't turn this red on its
+      # own. 6.0.12 is the version the web example was written against.
+      uses: mymindstorm/setup-emsdk@v14
+      with:
+        version: 6.0.12
+
+    - name: WebAssembly
+      # pntr exports itself to JavaScript under Emscripten -- PNTR_API becomes
+      # EMSCRIPTEN_KEEPALIVE -- and none of the gcc or clang steps above can see that. This
+      # builds examples/web, which only exists to call pntr from a browser, so a change that
+      # breaks the wasm build, or the getters it reads images through, fails here. One small
+      # file through emcc, so it costs seconds once emsdk is installed.
+      run: |
+        emcmake cmake -S examples/web -B build-web
+        cmake --build build-web

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>pntr_web</title>
+</head>
+<body>
+    <canvas id="canvas" width="320" height="240"></canvas>
+    <script>
+        var Module = {
+            onRuntimeInitialized: function() {
+                var canvas = document.getElementById('canvas');
+                var image = Module._pntr_web_draw(canvas.width, canvas.height);
+
+                // Read the image through pntr's getters rather than the pntr_image struct.
+                var width = Module._pntr_image_get_width(image);
+                var height = Module._pntr_image_get_height(image);
+                var pitch = Module._pntr_image_get_pitch(image);
+                var data = Module._pntr_image_get_data(image);
+
+                // pntr's default PNTR_PIXELFORMAT_RGBA is red, green, blue and alpha bytes,
+                // which is what ImageData wants. Copied row by row, as rows are pitch apart.
+                var imageData = new ImageData(width, height);
+                for (var y = 0; y < height; y++) {
+                    var row = data + y * pitch;
+                    imageData.data.set(Module.HEAPU8.subarray(row, row + width * 4), y * width * 4);
+                }
+                canvas.getContext('2d').putImageData(imageData, 0, 0);
+
+                Module._pntr_unload_image(image);
+                document.body.dataset.ready = 'true';
+            }
+        };
+    </script>
+    <script src="pntr_web.js"></script>
+</body>
+</html>

@@ -1805,6 +1805,36 @@ MODULE(pntr, {
         pntr_unload_image(image);
     });
 
+    IT("pntr_image_get_width(), pntr_image_get_height(), pntr_image_get_pitch(), pntr_image_get_data()", {
+        pntr_image* image = pntr_gen_image_color(20, 10, PNTR_SKYBLUE);
+        NEQUALS(image, NULL);
+        EQUALS(pntr_image_get_width(image), 20);
+        EQUALS(pntr_image_get_height(image), 10);
+        EQUALS(pntr_image_get_pitch(image), 20 * (int)sizeof(pntr_color));
+        EQUALS(pntr_image_get_data(image), image->data);
+
+        // The data pointer reaches the pixel a later pntr_image_get_color() reads.
+        pntr_draw_point(image, 3, 2, PNTR_PURPLE);
+        pntr_color* data = pntr_image_get_data(image);
+        COLOREQUALS(data[2 * (pntr_image_get_pitch(image) / (int)sizeof(pntr_color)) + 3], PNTR_PURPLE);
+
+        // A subimage has its own size, but its rows are as far apart as its parent's.
+        pntr_image* subimage = pntr_image_subimage(image, 2, 1, 5, 4);
+        NEQUALS(subimage, NULL);
+        EQUALS(pntr_image_get_width(subimage), 5);
+        EQUALS(pntr_image_get_height(subimage), 4);
+        EQUALS(pntr_image_get_pitch(subimage), pntr_image_get_pitch(image));
+        COLOREQUALS(pntr_image_get_data(subimage)[pntr_image_get_pitch(subimage) / (int)sizeof(pntr_color) + 1], PNTR_PURPLE);
+        pntr_unload_image(subimage);
+
+        pntr_unload_image(image);
+
+        EQUALS(pntr_image_get_width(NULL), 0);
+        EQUALS(pntr_image_get_height(NULL), 0);
+        EQUALS(pntr_image_get_pitch(NULL), 0);
+        EQUALS(pntr_image_get_data(NULL), NULL);
+    });
+
     IT("pntr_color_bilinear_interpolate()", {
         pntr_color color00 = pntr_new_color(0, 0, 0, 255);
         pntr_color color01 = pntr_new_color(0, 100, 0, 255);
