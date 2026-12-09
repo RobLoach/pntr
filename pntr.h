@@ -319,14 +319,23 @@
 #endif
 
 #ifndef PNTR_API
-    /**
-     * Prefix applied to all pntr methods.
-     *
-     * If you're using Emscripten, for instance, you could use the following to export all pntr methods:
-     *
-     *     #define PNTR_API EMSCRIPTEN_KEEPALIVE
-     */
-    #define PNTR_API
+    #if defined(__EMSCRIPTEN__)
+        // EMSCRIPTEN_KEEPALIVE, without needing emscripten.h.
+        #define PNTR_API __attribute__((used))
+    #else
+        /**
+         * Prefix applied to all pntr methods.
+         *
+         * When compiling with Emscripten, this defaults to `__attribute__((used))`, which is
+         * what `EMSCRIPTEN_KEEPALIVE` expands to. That exports every pntr method to JavaScript,
+         * as `Module._pntr_new_image()` and friends, without listing them in
+         * `EXPORTED_FUNCTIONS`. It also keeps them all in the build, so to let the linker drop
+         * the ones you don't call, define `PNTR_API` as empty before including pntr.h:
+         *
+         *     #define PNTR_API
+         */
+        #define PNTR_API
+    #endif
 #endif
 
 // Pixel Format. Default to PNTR_PIXELFORMAT_RGBA
@@ -545,6 +554,10 @@ PNTR_API pntr_image* pntr_image_copy(pntr_image* image);
 PNTR_API pntr_image* pntr_image_from_image(pntr_image* image, int x, int y, int width, int height);
 PNTR_API pntr_image* pntr_image_subimage(pntr_image* image, int x, int y, int width, int height);
 PNTR_API pntr_rectangle pntr_image_get_clip(pntr_image* image);
+PNTR_API int pntr_image_get_width(pntr_image* image);
+PNTR_API int pntr_image_get_height(pntr_image* image);
+PNTR_API int pntr_image_get_pitch(pntr_image* image);
+PNTR_API pntr_color* pntr_image_get_data(pntr_image* image);
 PNTR_API void pntr_image_set_clip(pntr_image* image, int x, int y, int width, int height);
 PNTR_API void pntr_image_set_clip_rec(pntr_image* image, pntr_rectangle clip);
 PNTR_API void pntr_image_reset_clip(pntr_image* image);
@@ -8804,6 +8817,84 @@ PNTR_API pntr_rectangle pntr_image_get_clip(pntr_image* image) {
     }
 
     return image->clip;
+}
+
+/**
+ * Get the width of the given image, in pixels.
+ *
+ * Saves reading `image->width` directly, for bindings that can't see the struct, like JavaScript through Emscripten.
+ *
+ * @param image The image to get the width of.
+ *
+ * @return The width of the image, or `0` if the image is `NULL`.
+ *
+ * @see pntr_image_get_height()
+ */
+PNTR_API int pntr_image_get_width(pntr_image* image) {
+    if (image == NULL) {
+        return 0;
+    }
+
+    return image->width;
+}
+
+/**
+ * Get the height of the given image, in pixels.
+ *
+ * @param image The image to get the height of.
+ *
+ * @return The height of the image, or `0` if the image is `NULL`.
+ *
+ * @see pntr_image_get_width()
+ */
+PNTR_API int pntr_image_get_height(pntr_image* image) {
+    if (image == NULL) {
+        return 0;
+    }
+
+    return image->height;
+}
+
+/**
+ * Get the pitch of the given image: the number of bytes from the start of one row to the start of the next.
+ *
+ * This is `width * sizeof(pntr_color)` for most images, but a subimage shares the pitch of the image it was taken from, so its rows can be further apart than its width.
+ *
+ * @param image The image to get the pitch of.
+ *
+ * @return The pitch of the image in bytes, or `0` if the image is `NULL`.
+ *
+ * @see pntr_image_get_data()
+ * @see pntr_image_subimage()
+ */
+PNTR_API int pntr_image_get_pitch(pntr_image* image) {
+    if (image == NULL) {
+        return 0;
+    }
+
+    return image->pitch;
+}
+
+/**
+ * Get a pointer to the pixels of the given image.
+ *
+ * The pixels are `pntr_color` values, row by row from the top left, with the rows `pntr_image_get_pitch()` bytes apart. In the default `PNTR_PIXELFORMAT_RGBA` that is red, green, blue and alpha bytes in memory, so on the web the pixels of a full image can be handed to a canvas `ImageData` directly:
+ *
+ *     const ptr = Module._pntr_image_get_data(image);
+ *     const pixels = new Uint8ClampedArray(HEAPU8.buffer, ptr, width * height * 4);
+ *
+ * @param image The image to get the pixels of.
+ *
+ * @return A pointer to the first pixel of the image, or `NULL` if the image is `NULL`.
+ *
+ * @see pntr_image_get_pitch()
+ */
+PNTR_API pntr_color* pntr_image_get_data(pntr_image* image) {
+    if (image == NULL) {
+        return NULL;
+    }
+
+    return image->data;
 }
 
 /**
