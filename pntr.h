@@ -4900,18 +4900,17 @@ PNTR_API void pntr_draw_rectangle_thick_rounded(pntr_image* dst, int x, int y, i
     _pntr_rounded_rows_init(&outer, left, top, right, bottom, topLeftRadius, topRightRadius, bottomLeftRadius, bottomRightRadius);
 
     // The hole shares its corners' centers with the rectangle, which is what keeps the
-    // band the same thickness around them.
-    int64_t holeWidth = (int64_t)width - 2 * (int64_t)thickness;
-    int64_t holeHeight = (int64_t)height - 2 * (int64_t)thickness;
+    // band the same thickness around them. Its corners are each `thickness` smaller, which
+    // the radii being clamped to the rectangle already keeps inside the hole.
     _pntr_rounded_rows holeRows;
     _pntr_rounded_rows* hole = NULL;
-    if (holeWidth > 0 && holeHeight > 0) {
+    if ((int64_t)width > 2 * (int64_t)thickness && (int64_t)height > 2 * (int64_t)thickness) {
         hole = &holeRows;
         _pntr_rounded_rows_init(hole, left + thickness, top + thickness, right - thickness, bottom - thickness,
-            _pntr_rectangle_rounded_radius(topLeftRadius - thickness, (int)holeWidth, (int)holeHeight),
-            _pntr_rectangle_rounded_radius(topRightRadius - thickness, (int)holeWidth, (int)holeHeight),
-            _pntr_rectangle_rounded_radius(bottomLeftRadius - thickness, (int)holeWidth, (int)holeHeight),
-            _pntr_rectangle_rounded_radius(bottomRightRadius - thickness, (int)holeWidth, (int)holeHeight));
+            PNTR_MAX(topLeftRadius - thickness, 0),
+            PNTR_MAX(topRightRadius - thickness, 0),
+            PNTR_MAX(bottomLeftRadius - thickness, 0),
+            PNTR_MAX(bottomRightRadius - thickness, 0));
     }
 
     // Only the rows inside the clip are walked, so a huge rectangle that is mostly off the
