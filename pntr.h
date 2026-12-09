@@ -4438,6 +4438,101 @@ static int _pntr_rectangle_rounded_radius(int radius, int width, int height) {
 }
 
 /**
+ * Finds which offsets from a corner's center, along one axis, land inside the clip.
+ *
+ * @details A corner reaches from its center out to `radius` pixels in `direction`, which is
+ * -1 or 1. The offsets that land inside the clip are written to `first` and `last`, as a
+ * distance from the center in that direction.
+ *
+ * @return Whether any of the corner's offsets land inside the clip along this axis.
+ *
+ * @internal
+ */
+static bool _pntr_corner_span(int center, int direction, int clipStart, int clipSize, int radius, int* first, int* last) {
+    // Widened, because the center is a caller coordinate and can sit at either end of the
+    // int range.
+    int64_t nearest = (int64_t)clipStart - (int64_t)center;
+    int64_t furthest = (int64_t)clipStart + (int64_t)clipSize - 1 - (int64_t)center;
+    if (direction < 0) {
+        int64_t flipped = -nearest;
+        nearest = -furthest;
+        furthest = flipped;
+    }
+
+    if (nearest < 0) {
+        nearest = 0;
+    }
+    if (furthest > (int64_t)radius) {
+        furthest = (int64_t)radius;
+    }
+    if (nearest > furthest) {
+        return false;
+    }
+
+    *first = (int)nearest;
+    *last = (int)furthest;
+    return true;
+}
+
+/**
+ * Finds the rows and columns of a corner that land inside the clip.
+ *
+ * @details The corner covers the pixels from its center out to
+ * `centerX + radius * directionX` and `centerY + radius * directionY` inclusive. The rows
+ * and columns that land inside the clip are written out as distances from the center, so
+ * a corner that is mostly off the image only has to walk the part of it that isn't.
+ *
+ * @return Whether any of the corner lands inside the clip.
+ *
+ * @internal
+ */
+static bool _pntr_corner_clip(pntr_image* dst, int centerX, int centerY, int radius, int directionX, int directionY, int* firstRow, int* lastRow, int* firstColumn, int* lastColumn) {
+    return _pntr_corner_span(centerY, directionY, dst->clip.y, dst->clip.height, radius, firstRow, lastRow) &&
+        _pntr_corner_span(centerX, directionX, dst->clip.x, dst->clip.width, radius, firstColumn, lastColumn);
+}
+
+/**
+ * Finds the furthest column out that is still inside a disc, on the given row.
+ *
+ * @details That is the largest `x` where `x * x + y * y` is no more than `radius * radius`.
+ * `error` is set to how far that pixel is inside, as `x * x + y * y - radius * radius`,
+ * which _pntr_disc_next_row() keeps up to date from one row to the next. A row past the
+ * radius has no such column, and gives zero.
+ *
+ * @internal
+ */
+static int _pntr_disc_row(int radius, int y, int64_t* error) {
+    // Widened, because squaring a radius over 46340 overflows an int, and the sum of two
+    // squares overflows at about 32767.
+    int64_t radius2 = (int64_t)radius * (int64_t)radius;
+    int64_t y2 = (int64_t)y * (int64_t)y;
+    int x = (int)_pntr_isqrt(radius2 - y2);
+    *error = (int64_t)x * (int64_t)x + y2 - radius2;
+    return x;
+}
+
+/**
+ * Moves the furthest column out that is still inside a disc from row `y` down to row
+ * `y + 1`.
+ *
+ * @details `x` and `error` are what _pntr_disc_row() or the previous call gave for row `y`.
+ * Moving down a row adds `2 * y + 1` to the error, and moving in a column takes away
+ * `2 * x - 1`, so the walk costs a few additions per step rather than squaring anything.
+ * The column only ever moves in, so a whole quarter of the disc costs as many steps as it
+ * is wide and tall. It stops at zero, which a row past the radius would otherwise pass.
+ *
+ * @internal
+ */
+static int _pntr_disc_next_row(int x, int y, int64_t* error) {
+    *error += 2 * (int64_t)y + 1;
+    while (*error > 0 && x > 0) {
+        *error -= 2 * (int64_t)x - 1;
+        x--;
+    }
+    return x;
+}
+
+/**
  * Fills a quarter of a disc, which is what the corners of a filled rounded rectangle are
  * made of.
  *
@@ -4447,23 +4542,71 @@ static int _pntr_rectangle_rounded_radius(int radius, int width, int height) {
  * is `radius + 1` pixels across. Filling only a quarter is what keeps the corners of a
  * rounded rectangle from overlapping each other.
  *
+ * Each row reaches out to the furthest pixel that is still inside the disc. Only the rows
+ * that land inside the clip are walked, so a huge corner that is mostly off the image
+ * costs no more than the part of it that is on it.
+ *
  * @internal
  */
 static void _pntr_draw_quarter_disc_fill(pntr_image* dst, int centerX, int centerY, int radius, int directionX, int directionY, pntr_color color) {
-    int largestX = radius;
-    // Widened, because squaring a radius over 46340 overflows an int, and the sum of two
-    // squares overflows at about 32767.
-    int64_t r2 = (int64_t)radius * (int64_t)radius;
+    int firstRow, lastRow, firstColumn, lastColumn;
+    if (!_pntr_corner_clip(dst, centerX, centerY, radius, directionX, directionY, &firstRow, &lastRow, &firstColumn, &lastColumn)) {
+        return;
+    }
 
-    for (int y = 0; y <= radius; y++) {
-        int64_t y2 = (int64_t)y * (int64_t)y;
-        for (int x = largestX; x >= 0; x--) {
-            if ((int64_t)x * (int64_t)x + y2 <= r2) {
-                pntr_draw_line_horizontal(dst, (directionX < 0) ? centerX - x : centerX, centerY + directionY * y, x + 1, color);
-                largestX = x;
-                break;
-            }
+    int64_t error;
+    int x = _pntr_disc_row(radius, firstRow, &error);
+    for (int y = firstRow; ; y++) {
+        pntr_draw_line_horizontal(dst, (directionX < 0) ? centerX - x : centerX, centerY + directionY * y, x + 1, color);
+        if (y == lastRow) {
+            break;
         }
+        x = _pntr_disc_next_row(x, y, &error);
+    }
+}
+
+/**
+ * Draws one corner of the outline of a rounded rectangle.
+ *
+ * @details `directionX` and `directionY` are each -1 or 1, and pick the corner, the same
+ * as they do for _pntr_draw_quarter_disc_fill(). The corner is the edge of the disc that
+ * _pntr_draw_quarter_disc_fill() fills, found the same way, so an outline never pokes out
+ * of its fill. Each row from the straight edge in to the diagonal gets the furthest pixel
+ * out that is still inside the disc, and each column past the diagonal gets the same with
+ * the two swapped. Up to the diagonal, that pixel moves at most one column in from one
+ * row to the next, so the corner has no gaps, and no pixel is found twice. Sampling
+ * points along the arc instead skipped a pixel wherever two samples landed more than a
+ * pixel apart, and painted others twice.
+ *
+ * The straight edges already cover the two pixels on the axes, so the rows start at 1,
+ * and a corner without a radius paints nothing.
+ *
+ * @internal
+ */
+static void _pntr_draw_rounded_corner(pntr_image* dst, int centerX, int centerY, int radius, int directionX, int directionY, pntr_color color) {
+    int firstRow, lastRow, firstColumn, lastColumn;
+    if (!_pntr_corner_clip(dst, centerX, centerY, radius, directionX, directionY, &firstRow, &lastRow, &firstColumn, &lastColumn)) {
+        return;
+    }
+
+    // Row `y` of the walk paints a pixel on that row, and its mirror on that column, so
+    // only the rows of the walk that land inside the clip as a row or as a column can paint
+    // anything. Starting and stopping there keeps a huge corner that is mostly off the
+    // image from walking all of it.
+    int y = PNTR_MAX(PNTR_MIN(firstRow, firstColumn), 1);
+    int last = PNTR_MAX(lastRow, lastColumn);
+    int64_t error;
+    int x = _pntr_disc_row(radius, y, &error);
+    while (y <= x) {
+        pntr_draw_point(dst, _pntr_add_clamped(centerX, directionX * x), _pntr_add_clamped(centerY, directionY * y), color);
+        if (x != y) {
+            pntr_draw_point(dst, _pntr_add_clamped(centerX, directionX * y), _pntr_add_clamped(centerY, directionY * x), color);
+        }
+        if (y >= last) {
+            break;
+        }
+        x = _pntr_disc_next_row(x, y, &error);
+        y++;
     }
 }
 
@@ -4516,63 +4659,20 @@ PNTR_API void pntr_draw_rectangle_rounded(pntr_image* dst, int x, int y, int wid
     // where they meet. A corner without a radius is the single pixel where its edges meet,
     // which the top or bottom edge already covers, so the side edges stop short of it.
     // Painting it twice would blend a semi-transparent color twice.
-    int leftStart = topLeftRadius + (topLeftRadius == 0);
-    int leftEnd = bottomLeftRadius + (bottomLeftRadius == 0);
-    int rightStart = topRightRadius + (topRightRadius == 0);
-    int rightEnd = bottomRightRadius + (bottomRightRadius == 0);
+    int leftStart = PNTR_MAX(topLeftRadius, 1);
+    int leftEnd = PNTR_MAX(bottomLeftRadius, 1);
+    int rightStart = PNTR_MAX(topRightRadius, 1);
+    int rightEnd = PNTR_MAX(bottomRightRadius, 1);
     pntr_draw_line_horizontal(dst, _pntr_add_clamped(x, topLeftRadius), y, width - topLeftRadius - topRightRadius, color); // Top
     pntr_draw_line_horizontal(dst, _pntr_add_clamped(x, bottomLeftRadius), bottom, width - bottomLeftRadius - bottomRightRadius, color); // Bottom
     pntr_draw_line_vertical(dst, x, _pntr_add_clamped(y, leftStart), height - leftStart - leftEnd, color); // Left
     pntr_draw_line_vertical(dst, right, _pntr_add_clamped(y, rightStart), height - rightStart - rightEnd, color); // Right
 
-    // Each corner is the edge of the disc that pntr_draw_rectangle_rounded_fill() fills, so
-    // an outline never pokes out of its fill. Each row from the straight edge in to the
-    // diagonal gets the furthest pixel out that is still inside the disc, and each column
-    // past the diagonal gets the same with the two swapped. Up to the diagonal, that pixel
-    // moves at most one column in from one row to the next, so the corner has no gaps, and
-    // no pixel is found twice. Sampling points along the arc instead skipped a pixel
-    // wherever two samples landed more than a pixel apart, and painted others twice.
-    //
-    // The straight edges already cover the two pixels on the axes, so the rows start at 1.
-    // The points are found once per radius and mirrored into each corner with that radius,
-    // which keeps the corners exact mirror images of each other.
-    int radii[4] = {bottomRightRadius, bottomLeftRadius, topLeftRadius, topRightRadius};
-    int signX[4] = {1, -1, -1, 1};
-    int signY[4] = {1, 1, -1, -1};
-    int centerX[4] = {right - bottomRightRadius, _pntr_add_clamped(x, bottomLeftRadius), _pntr_add_clamped(x, topLeftRadius), right - topRightRadius};
-    int centerY[4] = {bottom - bottomRightRadius, bottom - bottomLeftRadius, _pntr_add_clamped(y, topLeftRadius), _pntr_add_clamped(y, topRightRadius)};
-    for (int corner = 0; corner < 4; corner++) {
-        int radius = radii[corner];
-        bool done = false;
-        for (int previous = 0; previous < corner; previous++) {
-            done = done || radii[previous] == radius;
-        }
-        if (done) {
-            continue;
-        }
-
-        // Widened, because squaring a radius over 46340 overflows an int.
-        int64_t limit = (int64_t)radius * (int64_t)radius;
-        int offsetX = radius;
-        for (int offsetY = 1; offsetY <= offsetX; offsetY++) {
-            while ((int64_t)offsetX * (int64_t)offsetX + (int64_t)offsetY * (int64_t)offsetY > limit) {
-                offsetX--;
-            }
-            if (offsetY > offsetX) {
-                break;
-            }
-
-            for (int other = corner; other < 4; other++) {
-                if (radii[other] != radius) {
-                    continue;
-                }
-                pntr_draw_point(dst, _pntr_add_clamped(centerX[other], signX[other] * offsetX), _pntr_add_clamped(centerY[other], signY[other] * offsetY), color);
-                if (offsetX != offsetY) {
-                    pntr_draw_point(dst, _pntr_add_clamped(centerX[other], signX[other] * offsetY), _pntr_add_clamped(centerY[other], signY[other] * offsetX), color);
-                }
-            }
-        }
-    }
+    // Corners, between the ends of the straight edges.
+    _pntr_draw_rounded_corner(dst, _pntr_add_clamped(x, topLeftRadius), _pntr_add_clamped(y, topLeftRadius), topLeftRadius, -1, -1, color); // Top Left
+    _pntr_draw_rounded_corner(dst, right - topRightRadius, _pntr_add_clamped(y, topRightRadius), topRightRadius, 1, -1, color); // Top Right
+    _pntr_draw_rounded_corner(dst, _pntr_add_clamped(x, bottomLeftRadius), bottom - bottomLeftRadius, bottomLeftRadius, -1, 1, color); // Bottom Left
+    _pntr_draw_rounded_corner(dst, right - bottomRightRadius, bottom - bottomRightRadius, bottomRightRadius, 1, 1, color); // Bottom Right
 }
 
 /**
