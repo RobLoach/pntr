@@ -5483,6 +5483,51 @@ MODULE(pntr, {
             }
         });
 
+        IT("pntr_draw_rectangle_rounded() with a huge radius mostly off the image", {
+            // Each corner is a quarter million pixels across and none of them reach the
+            // image, so only the straight left edge, and the fill to its right, land on it.
+            // The corners are skipped rather than walked off the image a pixel at a time.
+            pntr_image* outline = pntr_test_canvas(100, 100);
+            pntr_image* fill = pntr_test_canvas(100, 100);
+            NEQUALS(outline, NULL);
+            NEQUALS(fill, NULL);
+            pntr_draw_rectangle_rounded(outline, 10, -500000, 1000000, 1000000, 400000, 400000, 400000, 400000, PNTR_RED);
+            pntr_draw_rectangle_rounded_fill(fill, 10, -500000, 1000000, 1000000, 400000, PNTR_RED);
+            EQUALS(pntr_test_painted_count(outline), 100);
+            EQUALS(pntr_test_painted_count(fill), 90 * 100);
+            for (int y = 0; y < 100; y++) {
+                EQUALS(pntr_test_painted(outline, 10, y), true);
+                EQUALS(pntr_test_painted(fill, 9, y), false);
+                EQUALS(pntr_test_painted(fill, 10, y), true);
+            }
+
+            // A corner whose arc crosses the image, through its middle. The fill is every
+            // pixel inside the disc, and the outline is a single unbroken line inside it.
+            pntr_clear_background(outline, PNTR_TEST_BACKGROUND);
+            pntr_clear_background(fill, PNTR_TEST_BACKGROUND);
+            int radius = 400000;
+            int corner = 50 + 282843 - radius;
+            int center = corner + radius;
+            pntr_draw_rectangle_rounded(outline, corner, corner, 1000000, 1000000, radius, radius, radius, radius, PNTR_RED);
+            pntr_draw_rectangle_rounded_fill(fill, corner, corner, 1000000, 1000000, radius, PNTR_RED);
+            int wrong = 0;
+            for (int y = 0; y < 100; y++) {
+                for (int x = 0; x < 100; x++) {
+                    int64_t distance2 = (int64_t)(center - x) * (center - x) + (int64_t)(center - y) * (center - y);
+                    if (pntr_test_painted(fill, x, y) != (distance2 <= (int64_t)radius * radius)) {
+                        wrong++;
+                    }
+                }
+            }
+            EQUALS(wrong, 0);
+            GREATER(pntr_test_painted_count(outline), 90);
+            EQUALS(pntr_test_uncovered(outline, fill), 0);
+            EQUALS(pntr_test_regions(outline, true), 1);
+
+            pntr_unload_image(outline);
+            pntr_unload_image(fill);
+        });
+
         IT("pntr_draw_arc_thick() closes a full circle", {
             pntr_image* image = pntr_test_canvas(60, 60);
             NEQUALS(image, NULL);
