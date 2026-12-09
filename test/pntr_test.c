@@ -364,6 +364,75 @@ int pntr_test_uncovered(pntr_image* painted, pntr_image* cover) {
 }
 
 /**
+ * How many separate regions the painted, or unpainted, pixels of a PNTR_TEST_BACKGROUND
+ * canvas make up.
+ *
+ * @details Painted pixels join their eight neighbours, the way a one pixel outline is
+ * expected to join up, and unpainted pixels join only their four neighbours, so a diagonal
+ * step in an outline still keeps the inside and the outside apart. A closed outline paints
+ * one region and leaves two unpainted: the outside and the inside.
+ *
+ * @return How many regions there are, or -1 when the image is missing or memory runs out.
+ */
+int pntr_test_regions(pntr_image* image, bool painted) {
+    if (image == NULL) {
+        return -1;
+    }
+
+    size_t size = (size_t)image->width * (size_t)image->height;
+    bool* seen = (bool*)PNTR_MALLOC(size * sizeof(bool));
+    int* stack = (int*)PNTR_MALLOC(size * sizeof(int));
+    if (seen == NULL || stack == NULL) {
+        PNTR_FREE(seen);
+        PNTR_FREE(stack);
+        return -1;
+    }
+    for (size_t i = 0; i < size; i++) {
+        seen[i] = false;
+    }
+
+    int regions = 0;
+    for (int start = 0; start < (int)size; start++) {
+        if (seen[start] || pntr_test_painted(image, start % image->width, start / image->width) != painted) {
+            continue;
+        }
+
+        // Flood fills the region, marking each pixel as it's pushed so it's pushed once.
+        regions++;
+        int count = 0;
+        seen[start] = true;
+        stack[count++] = start;
+        while (count > 0) {
+            int pixel = stack[--count];
+            int pixelX = pixel % image->width;
+            int pixelY = pixel / image->width;
+            for (int offsetY = -1; offsetY <= 1; offsetY++) {
+                for (int offsetX = -1; offsetX <= 1; offsetX++) {
+                    int x = pixelX + offsetX;
+                    int y = pixelY + offsetY;
+                    if ((offsetX == 0 && offsetY == 0) || (!painted && offsetX != 0 && offsetY != 0)) {
+                        continue;
+                    }
+                    if (x < 0 || y < 0 || x >= image->width || y >= image->height) {
+                        continue;
+                    }
+                    int next = y * image->width + x;
+                    if (seen[next] || pntr_test_painted(image, x, y) != painted) {
+                        continue;
+                    }
+                    seen[next] = true;
+                    stack[count++] = next;
+                }
+            }
+        }
+    }
+
+    PNTR_FREE(seen);
+    PNTR_FREE(stack);
+    return regions;
+}
+
+/**
  * How many pixels of an ellipse's outline the matching fill leaves unpainted.
  *
  * @details Draws pntr_draw_ellipse() and pntr_draw_ellipse_fill() onto their own canvas
@@ -5337,6 +5406,80 @@ MODULE(pntr, {
                 EQUALS(lopsided, 0);
 
                 pntr_unload_image(image);
+            }
+        });
+
+        IT("pntr_draw_rectangle_rounded() joins its corners to its edges", {
+            // Sampling points along each corner's arc skipped a pixel wherever two samples
+            // landed more than a pixel apart, which left a gap between the arc and the
+            // straight edges, and painted other pixels twice. A closed outline is one region
+            // of painted pixels that keeps the inside apart from the outside, and each of its
+            // pixels has a neighbour on either side. The translucent color shows a pixel
+            // painted twice. Without blending, a translucent color isn't drawn, so opaque
+            // stands in for it there.
+            pntr_color color = pntr_alphablend() ? pntr_new_color(255, 0, 0, 100) : PNTR_RED;
+            pntr_image* once = pntr_test_canvas(1, 1);
+            NEQUALS(once, NULL);
+            pntr_draw_point(once, 0, 0, color);
+            pntr_color single = pntr_image_get_color(once, 0, 0);
+            pntr_unload_image(once);
+
+            for (int radius = 0; radius <= 40; radius++) {
+                // Square, taller than wide, small enough to clamp the radius, and mixed radii,
+                // each as an outline and as two rings.
+                int widths[4] = {radius * 2 + 10, radius * 2 + 10, 12, radius * 2 + 21};
+                int heights[4] = {radius * 2 + 10, radius * 2 + 17, 9, radius * 2 + 14};
+                for (int shape = 0; shape < 8; shape++) {
+                    int width = widths[shape % 4];
+                    int height = heights[shape % 4];
+                    bool mixed = (shape % 4) == 3;
+                    int topRight = mixed ? radius / 2 : radius;
+                    int bottomLeft = mixed ? 0 : radius;
+                    int bottomRight = mixed ? radius + 3 : radius;
+                    pntr_image* image = pntr_test_canvas(width + 2, height + 2);
+                    NEQUALS(image, NULL);
+                    if (shape < 4) {
+                        pntr_draw_rectangle_rounded(image, 1, 1, width, height, radius, topRight, bottomLeft, bottomRight, color);
+                    }
+                    else {
+                        pntr_draw_rectangle_thick_rounded(image, 1, 1, width, height, radius, topRight, bottomLeft, bottomRight, 2, color);
+                    }
+
+                    // Rings drawn one pixel further in can leave a pixel between them
+                    // unpainted, so only a single outline is checked for its inside.
+                    EQUALS(pntr_test_regions(image, true), 1);
+                    if (shape < 4) {
+                        EQUALS(pntr_test_regions(image, false), 2);
+                    }
+
+                    int loose = 0;
+                    int twice = 0;
+                    for (int y = 0; y < height + 2; y++) {
+                        for (int x = 0; x < width + 2; x++) {
+                            if (!pntr_test_painted(image, x, y)) {
+                                continue;
+                            }
+                            if (pntr_image_get_color(image, x, y).value != single.value) {
+                                twice++;
+                            }
+                            int neighbours = 0;
+                            for (int offsetY = -1; offsetY <= 1; offsetY++) {
+                                for (int offsetX = -1; offsetX <= 1; offsetX++) {
+                                    if ((offsetX != 0 || offsetY != 0) && pntr_test_painted(image, x + offsetX, y + offsetY)) {
+                                        neighbours++;
+                                    }
+                                }
+                            }
+                            if (neighbours < 2) {
+                                loose++;
+                            }
+                        }
+                    }
+                    EQUALS(loose, 0);
+                    EQUALS(twice, 0);
+
+                    pntr_unload_image(image);
+                }
             }
         });
 

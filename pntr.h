@@ -4512,19 +4512,30 @@ PNTR_API void pntr_draw_rectangle_rounded(pntr_image* dst, int x, int y, int wid
     int right = _pntr_add_clamped(x, width - 1);
     int bottom = _pntr_add_clamped(y, height - 1);
 
+    // The top and bottom edges run from one corner's arc to the next, including the pixels
+    // where they meet. A corner without a radius is the single pixel where its edges meet,
+    // which the top or bottom edge already covers, so the side edges stop short of it.
+    // Painting it twice would blend a semi-transparent color twice.
+    int leftStart = topLeftRadius + (topLeftRadius == 0);
+    int leftEnd = bottomLeftRadius + (bottomLeftRadius == 0);
+    int rightStart = topRightRadius + (topRightRadius == 0);
+    int rightEnd = bottomRightRadius + (bottomRightRadius == 0);
     pntr_draw_line_horizontal(dst, _pntr_add_clamped(x, topLeftRadius), y, width - topLeftRadius - topRightRadius, color); // Top
     pntr_draw_line_horizontal(dst, _pntr_add_clamped(x, bottomLeftRadius), bottom, width - bottomLeftRadius - bottomRightRadius, color); // Bottom
-    pntr_draw_line_vertical(dst, x, _pntr_add_clamped(y, topLeftRadius), height - topLeftRadius - bottomLeftRadius, color); // Left
-    pntr_draw_line_vertical(dst, right, _pntr_add_clamped(y, topRightRadius), height - topRightRadius - bottomRightRadius, color); // Right
+    pntr_draw_line_vertical(dst, x, _pntr_add_clamped(y, leftStart), height - leftStart - leftEnd, color); // Left
+    pntr_draw_line_vertical(dst, right, _pntr_add_clamped(y, rightStart), height - rightStart - rightEnd, color); // Right
 
-    // Each corner sweeps a quarter turn, clockwise, from the straight edge before it to
-    // the straight edge after it. The sweep is half-open, so it stops one step short of
-    // that second edge, whose own first pixel sits where the sweep would have ended.
+    // Each corner is the edge of the disc that pntr_draw_rectangle_rounded_fill() fills, so
+    // an outline never pokes out of its fill. Each row from the straight edge in to the
+    // diagonal gets the furthest pixel out that is still inside the disc, and each column
+    // past the diagonal gets the same with the two swapped. Up to the diagonal, that pixel
+    // moves at most one column in from one row to the next, so the corner has no gaps, and
+    // no pixel is found twice. Sampling points along the arc instead skipped a pixel
+    // wherever two samples landed more than a pixel apart, and painted others twice.
     //
-    // The points are found once per radius, from 0 to 90 inclusive, and mirrored into each
-    // corner with that radius, which is exact for a whole pixel offset. A mirrored sweep
-    // runs backwards, so the bottom left and top right corners skip the first point
-    // rather than the last.
+    // The straight edges already cover the two pixels on the axes, so the rows start at 1.
+    // The points are found once per radius and mirrored into each corner with that radius,
+    // which keeps the corners exact mirror images of each other.
     int radii[4] = {bottomRightRadius, bottomLeftRadius, topLeftRadius, topRightRadius};
     int signX[4] = {1, -1, -1, 1};
     int signY[4] = {1, 1, -1, -1};
@@ -4540,19 +4551,25 @@ PNTR_API void pntr_draw_rectangle_rounded(pntr_image* dst, int x, int y, int wid
             continue;
         }
 
-        // A corner without a radius is the single pixel where its edges meet.
-        int segments = PNTR_MAX(radius * 2, 1);
-        float stepAngle = (PNTR_PI / 2.0f) / (float)segments;
-        for (int i = 0; i <= segments; i++) {
-            int offsetX, offsetY;
-            _pntr_arc_point((float)radius, (float)i * stepAngle, &offsetX, &offsetY);
+        // Widened, because squaring a radius over 46340 overflows an int.
+        int64_t limit = (int64_t)radius * (int64_t)radius;
+        int offsetX = radius;
+        for (int offsetY = 1; offsetY <= offsetX; offsetY++) {
+            while ((int64_t)offsetX * (int64_t)offsetX + (int64_t)offsetY * (int64_t)offsetY > limit) {
+                offsetX--;
+            }
+            if (offsetY > offsetX) {
+                break;
+            }
 
             for (int other = corner; other < 4; other++) {
-                bool backwards = (other % 2) == 1;
-                if (radii[other] != radius || (backwards ? i == 0 : i == segments)) {
+                if (radii[other] != radius) {
                     continue;
                 }
                 pntr_draw_point(dst, _pntr_add_clamped(centerX[other], signX[other] * offsetX), _pntr_add_clamped(centerY[other], signY[other] * offsetY), color);
+                if (offsetX != offsetY) {
+                    pntr_draw_point(dst, _pntr_add_clamped(centerX[other], signX[other] * offsetY), _pntr_add_clamped(centerY[other], signY[other] * offsetX), color);
+                }
             }
         }
     }
