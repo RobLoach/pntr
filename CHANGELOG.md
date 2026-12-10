@@ -17,6 +17,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Positive angles rotate images clockwise.** `pntr_image_rotate()`, `pntr_draw_image_rotated()`, `pntr_draw_image_rotated_rec()` and `pntr_draw_image_rotozoom()` turned positive angles counterclockwise on screen, although `pntr_image_rotate()` was documented as clockwise. They now turn clockwise, the same as the arcs and raylib's `DrawTexturePro()`, so `pntr_image_rotate(image, 90.0f, filter)` puts the top left corner at the top right. Negative angles turn counterclockwise. The pivot still lands on `posX`, `posY`.
+
+  **What to do:** negate your angle to keep the old direction, or drop any negation you added to work around it. [pntr_tiled] passes Tiled's clockwise object rotation straight through, which now turns the right way.
 - **pntr exports itself under Emscripten.** When `__EMSCRIPTEN__` is defined and `PNTR_API` isn't, `PNTR_API` is now `__attribute__((used))`, which is what `EMSCRIPTEN_KEEPALIVE` expands to, so every pntr function is callable from JavaScript as `Module._pntr_*()` without listing it in `EXPORTED_FUNCTIONS`. Nothing changes on other platforms.
 
   **What to do:** nothing, unless the larger build matters: every pntr function is now kept in it. Define `PNTR_API` as empty before including `pntr.h` to let the linker drop the ones you don't call.

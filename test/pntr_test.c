@@ -630,6 +630,36 @@ pntr_rectangle pntr_test_rotozoom_bounds(pntr_image* src, float degrees, float o
 }
 
 /**
+ * The average position of every pixel of the given color, or false if there are none.
+ *
+ * @details How the direction tests tell which way a marked corner turned: compared with the
+ * pivot it was turned around, the centroid of the corner says where it went, without
+ * depending on exactly how the edges of a rotated draw round.
+ */
+bool pntr_test_color_centroid(pntr_image* image, pntr_color color, float* x, float* y) {
+    float sumX = 0.0f;
+    float sumY = 0.0f;
+    int count = 0;
+    for (int py = 0; py < image->height; py++) {
+        for (int px = 0; px < image->width; px++) {
+            if (pntr_image_get_color(image, px, py).value == color.value) {
+                sumX += (float)px;
+                sumY += (float)py;
+                count++;
+            }
+        }
+    }
+
+    if (count == 0) {
+        return false;
+    }
+
+    *x = sumX / (float)count;
+    *y = sumY / (float)count;
+    return true;
+}
+
+/**
  * Whether images can be decoded in this build.
  *
  * Each of these asks pntr which stub it settled on rather than repeating the
@@ -8338,7 +8368,7 @@ MODULE(pntr, {
             EQUALS(rotated->width, image->height);
             EQUALS(rotated->height, image->width);
             COLOREQUALS(pntr_image_get_color(rotated, 10, 10), PNTR_BLUE);
-            COLOREQUALS(pntr_image_get_color(rotated, 10, 30), PNTR_RED);
+            COLOREQUALS(pntr_image_get_color(rotated, 19, 10), PNTR_RED);
             pntr_unload_image(rotated);
         });
 
@@ -8357,8 +8387,8 @@ MODULE(pntr, {
             NEQUALS(rotated, NULL);
             EQUALS(rotated->width, image->height);
             EQUALS(rotated->height, image->width);
-            COLOREQUALS(pntr_image_get_color(rotated, 10, 10), PNTR_BLUE);
-            COLOREQUALS(pntr_image_get_color(rotated, 20, 10), PNTR_RED);
+            COLOREQUALS(pntr_image_get_color(rotated, 20, 10), PNTR_BLUE);
+            COLOREQUALS(pntr_image_get_color(rotated, 10, 29), PNTR_RED);
             pntr_unload_image(rotated);
         });
 
@@ -8466,15 +8496,15 @@ MODULE(pntr, {
             pntr_draw_rectangle_fill(corners, 0, 3, 1, 1, PNTR_GOLD);
             pntr_draw_rectangle_fill(corners, 6, 3, 1, 1, PNTR_WHITE);
 
-            IT("90 degrees puts the source's top right corner at (0, 0)", {
+            IT("90 degrees puts the source's bottom left corner at (0, 0)", {
                 pntr_image* rotated = pntr_image_rotate(corners, 90.0f, PNTR_FILTER_NEARESTNEIGHBOR);
                 NEQUALS(rotated, NULL);
                 EQUALS(rotated->width, 4);
                 EQUALS(rotated->height, 7);
-                COLOREQUALS(pntr_image_get_color(rotated, 0, 0), PNTR_GREEN);
-                COLOREQUALS(pntr_image_get_color(rotated, 3, 0), PNTR_WHITE);
-                COLOREQUALS(pntr_image_get_color(rotated, 0, 6), PNTR_RED);
-                COLOREQUALS(pntr_image_get_color(rotated, 3, 6), PNTR_GOLD);
+                COLOREQUALS(pntr_image_get_color(rotated, 0, 0), PNTR_GOLD);
+                COLOREQUALS(pntr_image_get_color(rotated, 3, 0), PNTR_RED);
+                COLOREQUALS(pntr_image_get_color(rotated, 0, 6), PNTR_WHITE);
+                COLOREQUALS(pntr_image_get_color(rotated, 3, 6), PNTR_GREEN);
                 pntr_unload_image(rotated);
             });
 
@@ -8490,15 +8520,15 @@ MODULE(pntr, {
                 pntr_unload_image(rotated);
             });
 
-            IT("270 degrees puts the source's bottom left corner at (0, 0)", {
+            IT("270 degrees puts the source's top right corner at (0, 0)", {
                 pntr_image* rotated = pntr_image_rotate(corners, 270.0f, PNTR_FILTER_NEARESTNEIGHBOR);
                 NEQUALS(rotated, NULL);
                 EQUALS(rotated->width, 4);
                 EQUALS(rotated->height, 7);
-                COLOREQUALS(pntr_image_get_color(rotated, 0, 0), PNTR_GOLD);
-                COLOREQUALS(pntr_image_get_color(rotated, 3, 0), PNTR_RED);
-                COLOREQUALS(pntr_image_get_color(rotated, 0, 6), PNTR_WHITE);
-                COLOREQUALS(pntr_image_get_color(rotated, 3, 6), PNTR_GREEN);
+                COLOREQUALS(pntr_image_get_color(rotated, 0, 0), PNTR_GREEN);
+                COLOREQUALS(pntr_image_get_color(rotated, 3, 0), PNTR_WHITE);
+                COLOREQUALS(pntr_image_get_color(rotated, 0, 6), PNTR_RED);
+                COLOREQUALS(pntr_image_get_color(rotated, 3, 6), PNTR_GOLD);
                 pntr_unload_image(rotated);
             });
 
@@ -8552,7 +8582,7 @@ MODULE(pntr, {
         });
 
         IT("pntr_image_rotate(image, 90.0f) keeps the source's first column", {
-            // The first column of the source becomes the last row of the result.
+            // Turning clockwise, the first column of the source becomes the first row of the result.
             pntr_image* source = pntr_gen_image_color(7, 4, PNTR_BLUE);
             NEQUALS(source, NULL);
             pntr_draw_rectangle_fill(source, 0, 0, 1, 4, PNTR_RED);
@@ -8563,7 +8593,7 @@ MODULE(pntr, {
             EQUALS(rotated->height, 7);
 
             for (int x = 0; x < rotated->width; x++) {
-                COLOREQUALS(pntr_image_get_color(rotated, x, rotated->height - 1), PNTR_RED);
+                COLOREQUALS(pntr_image_get_color(rotated, x, 0), PNTR_RED);
             }
 
             // Every pixel of the result is written, so no row is left blank.
@@ -8575,6 +8605,129 @@ MODULE(pntr, {
 
             pntr_unload_image(rotated);
             pntr_unload_image(source);
+        });
+
+        IT("Positive angles turn clockwise on screen", {
+            // A blue 7x4 source, its top left pixel red and its top right pixel green.
+            pntr_image* src = pntr_gen_image_color(7, 4, PNTR_BLUE);
+            NEQUALS(src, NULL);
+            pntr_draw_point(src, 0, 0, PNTR_RED);
+            pntr_draw_point(src, 6, 0, PNTR_GREEN);
+
+            IT("pntr_image_rotate() at 90, 180, 270 and -90 degrees", {
+                // Clockwise, the top left corner goes to the top right, then the bottom
+                // right, then the bottom left.
+                pntr_image* rotated = pntr_image_rotate(src, 90.0f, PNTR_FILTER_NEARESTNEIGHBOR);
+                NEQUALS(rotated, NULL);
+                COLOREQUALS(pntr_image_get_color(rotated, 3, 0), PNTR_RED);
+                COLOREQUALS(pntr_image_get_color(rotated, 3, 6), PNTR_GREEN);
+                pntr_unload_image(rotated);
+
+                rotated = pntr_image_rotate(src, 180.0f, PNTR_FILTER_NEARESTNEIGHBOR);
+                NEQUALS(rotated, NULL);
+                COLOREQUALS(pntr_image_get_color(rotated, 6, 3), PNTR_RED);
+                COLOREQUALS(pntr_image_get_color(rotated, 0, 3), PNTR_GREEN);
+                pntr_unload_image(rotated);
+
+                rotated = pntr_image_rotate(src, 270.0f, PNTR_FILTER_NEARESTNEIGHBOR);
+                NEQUALS(rotated, NULL);
+                COLOREQUALS(pntr_image_get_color(rotated, 0, 6), PNTR_RED);
+                COLOREQUALS(pntr_image_get_color(rotated, 0, 0), PNTR_GREEN);
+
+                // A negative angle turns counterclockwise, the same as 270.
+                pntr_image* negative = pntr_image_rotate(src, -90.0f, PNTR_FILTER_NEARESTNEIGHBOR);
+                NEQUALS(negative, NULL);
+                IMAGEEQUALS(negative, rotated);
+                pntr_unload_image(negative);
+                pntr_unload_image(rotated);
+            });
+
+            IT("pntr_draw_image_rotated(), pntr_draw_image_rotated_rec() and pntr_draw_image_rotozoom() at 90, 180, 270 and -90 degrees", {
+                // Pinned by the red pixel at (20, 20), the green one six pixels to its
+                // right swings below it at 90 degrees, to its left at 180 and above it at 270.
+                const float degrees[] = {90.0f, 180.0f, 270.0f, -90.0f};
+                const int greenX[] = {20, 14, 20, 20};
+                const int greenY[] = {26, 20, 14, 14};
+                for (int i = 0; i < 4; i++) {
+                    for (int method = 0; method < 4; method++) {
+                        pntr_image* dst = pntr_gen_image_color(40, 40, PNTR_BLANK);
+                        NEQUALS(dst, NULL);
+                        if (method == 0) {
+                            pntr_draw_image_rotated(dst, src, 20, 20, degrees[i], 0.0f, 0.0f, PNTR_FILTER_NEARESTNEIGHBOR);
+                        } else if (method == 1) {
+                            pntr_draw_image_rotated_rec(dst, src, PNTR_CLITERAL(pntr_rectangle) { 0, 0, 7, 1 }, 20, 20, degrees[i], 0.0f, 0.0f, PNTR_FILTER_NEARESTNEIGHBOR);
+                        } else if (method == 2) {
+                            pntr_draw_image_rotozoom(dst, src, PNTR_CLITERAL(pntr_rectangle) { 0, 0, 0, 0 }, 20, 20, degrees[i], 1.0f, 1.0f, 0.0f, 0.0f, PNTR_FILTER_NEARESTNEIGHBOR, PNTR_WHITE);
+                        } else {
+                            // Just off the quarter turn, so the general rotation is what draws.
+                            pntr_draw_image_rotated(dst, src, 20, 20, degrees[i] + 0.01f, 0.0f, 0.0f, PNTR_FILTER_NEARESTNEIGHBOR);
+                        }
+                        if (method < 3) {
+                            COLOREQUALS(pntr_image_get_color(dst, 20, 20), PNTR_RED);
+                            COLOREQUALS(pntr_image_get_color(dst, greenX[i], greenY[i]), PNTR_GREEN);
+                        } else {
+                            // Sampled back through the rotation, each lands within a pixel.
+                            float redX, redY, greenCX, greenCY;
+                            EQUALS(pntr_test_color_centroid(dst, PNTR_RED, &redX, &redY), true);
+                            EQUALS(pntr_test_color_centroid(dst, PNTR_GREEN, &greenCX, &greenCY), true);
+                            EQUALS((PNTR_FABSF(redX - 20.0f) <= 1.0f && PNTR_FABSF(redY - 20.0f) <= 1.0f), true);
+                            EQUALS((PNTR_FABSF(greenCX - (float)greenX[i]) <= 1.0f && PNTR_FABSF(greenCY - (float)greenY[i]) <= 1.0f), true);
+                        }
+                        pntr_unload_image(dst);
+                    }
+                }
+            });
+
+            IT("pntr_draw_image_rotozoom() scaled at 90 degrees", {
+                // A scale other than one goes through the general rotation instead of the
+                // quarter turn shortcut, and has to turn the same way.
+                pntr_image* dst = pntr_gen_image_color(60, 60, PNTR_BLANK);
+                NEQUALS(dst, NULL);
+                pntr_draw_image_rotozoom(dst, src, PNTR_CLITERAL(pntr_rectangle) { 0, 0, 0, 0 }, 30, 30, 90.0f, 2.0f, 2.0f, 0.0f, 0.0f, PNTR_FILTER_NEARESTNEIGHBOR, PNTR_WHITE);
+                float redX, redY, greenCX, greenCY;
+                EQUALS(pntr_test_color_centroid(dst, PNTR_RED, &redX, &redY), true);
+                EQUALS(pntr_test_color_centroid(dst, PNTR_GREEN, &greenCX, &greenCY), true);
+                EQUALS((PNTR_FABSF(greenCX - redX) < 1.0f), true);
+                EQUALS((greenCY - redY > 10.0f), true);
+                pntr_unload_image(dst);
+            });
+
+            pntr_unload_image(src);
+
+            IT("45 degrees turns the top left corner to the top", {
+                // The top left quarter of a square is red. Turned 45 degrees clockwise about
+                // its center, that corner points straight up; counterclockwise, it would
+                // point to the left.
+                pntr_image* square = pntr_gen_image_color(20, 20, PNTR_BLUE);
+                NEQUALS(square, NULL);
+                pntr_draw_rectangle_fill(square, 0, 0, 6, 6, PNTR_RED);
+                float redX, redY;
+
+                pntr_image* rotated = pntr_image_rotate(square, 45.0f, PNTR_FILTER_NEARESTNEIGHBOR);
+                NEQUALS(rotated, NULL);
+                EQUALS(pntr_test_color_centroid(rotated, PNTR_RED, &redX, &redY), true);
+                EQUALS((PNTR_FABSF(redX - (float)rotated->width / 2.0f) < 1.5f), true);
+                EQUALS((redY < (float)rotated->height / 4.0f), true);
+                pntr_unload_image(rotated);
+
+                for (int method = 0; method < 3; method++) {
+                    pntr_image* dst = pntr_gen_image_color(60, 60, PNTR_BLANK);
+                    NEQUALS(dst, NULL);
+                    if (method == 0) {
+                        pntr_draw_image_rotated(dst, square, 30, 30, 45.0f, 9.5f, 9.5f, PNTR_FILTER_NEARESTNEIGHBOR);
+                    } else if (method == 1) {
+                        pntr_draw_image_rotated_rec(dst, square, PNTR_CLITERAL(pntr_rectangle) { 0, 0, 20, 20 }, 30, 30, 45.0f, 9.5f, 9.5f, PNTR_FILTER_NEARESTNEIGHBOR);
+                    } else {
+                        pntr_draw_image_rotozoom(dst, square, PNTR_CLITERAL(pntr_rectangle) { 0, 0, 0, 0 }, 30, 30, 45.0f, 1.0f, 1.0f, 9.5f, 9.5f, PNTR_FILTER_NEARESTNEIGHBOR, PNTR_WHITE);
+                    }
+                    EQUALS(pntr_test_color_centroid(dst, PNTR_RED, &redX, &redY), true);
+                    EQUALS((PNTR_FABSF(redX - 30.0f) < 1.5f), true);
+                    EQUALS((redY < 22.0f), true);
+                    pntr_unload_image(dst);
+                }
+
+                pntr_unload_image(square);
+            });
         });
 
         IT("pntr_draw_image_rotozoom()", {
