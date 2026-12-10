@@ -8273,11 +8273,11 @@ static float _pntr_normalize_degrees(float degrees) {
  * position, at any angle and any scale. Subtracting this offset from that position is what
  * lines the bounding box up so the pivot lands where it was asked to.
  *
- * The drawing loops walk the bounding box and map each of its pixels back onto the source
- * with the forward rotation matrix, so the pivot travels the other way, through the inverse
- * of that same matrix. Deriving the offset from the matrix the loops already use is what
- * keeps the 90, 180 and 270 degree shortcuts in agreement with the general rotation: the
- * pivot can't disagree with a rotation it was transformed by.
+ * Positive angles turn clockwise on screen. The pivot is carried forward through that
+ * rotation, while the drawing loops walk the bounding box and map each of its pixels back
+ * onto the source through its inverse. Deriving the offset from the same matrix the loops
+ * use is what keeps the 90, 180 and 270 degree shortcuts in agreement with the general
+ * rotation: the pivot can't disagree with a rotation it was transformed by.
  *
  * @param srcWidth The width of the portion of the source that is being drawn.
  * @param srcHeight The height of the portion of the source that is being drawn.
@@ -8308,8 +8308,8 @@ static void _pntr_rotation_pivot_offset(int srcWidth, int srcHeight, int bboxWid
     // slack. Without it a sine that is a few millionths below zero rather than at it drops
     // the offset by a whole pixel, which is half of the two pixel step that a near exact
     // quarter turn used to leave behind.
-    *offsetX = (int)PNTR_FLOORF((float)(bboxWidth / 2) + pivotX * cosTheta + pivotY * sinTheta + PNTR_ROTATION_EPSILON);
-    *offsetY = (int)PNTR_FLOORF((float)(bboxHeight / 2) - pivotX * sinTheta + pivotY * cosTheta + PNTR_ROTATION_EPSILON);
+    *offsetX = (int)PNTR_FLOORF((float)(bboxWidth / 2) + pivotX * cosTheta - pivotY * sinTheta + PNTR_ROTATION_EPSILON);
+    *offsetY = (int)PNTR_FLOORF((float)(bboxHeight / 2) + pivotX * sinTheta + pivotY * cosTheta + PNTR_ROTATION_EPSILON);
 }
 
 /**
@@ -8331,7 +8331,7 @@ static void _pntr_rotation_pivot_offset(int srcWidth, int srcHeight, int bboxWid
  * @param srcRect The portion of the source to draw, already clamped to the source image.
  * @param posX Where to place the pivot, at the X coordinate.
  * @param posY Where to place the pivot, at the Y coordinate.
- * @param degrees The turn to apply. Must be exactly 90, 180 or 270.
+ * @param degrees The clockwise turn to apply. Must be exactly 90, 180 or 270.
  * @param offsetX The X pivot of the rotation, in unrotated source pixels, relative from the source rectangle.
  * @param offsetY The Y pivot of the rotation, in unrotated source pixels, relative from the source rectangle.
  * @param tint The color to tint the image by. Use PNTR_WHITE to not change the source color.
@@ -8372,11 +8372,11 @@ static void _pntr_draw_image_quarter_turn(pntr_image* dst, pntr_image* src, pntr
             }
 
             if (degrees == 90.0f) {
-                pntr_draw_point(dst, dstRect.x + y, dstRect.y + srcRect.width - 1 - x, color);
+                pntr_draw_point(dst, dstRect.x + srcRect.height - 1 - y, dstRect.y + x, color);
             } else if (degrees == 180.0f) {
                 pntr_draw_point(dst, dstRect.x + srcRect.width - 1 - x, dstRect.y + srcRect.height - 1 - y, color);
             } else {
-                pntr_draw_point(dst, dstRect.x + srcRect.height - 1 - y, dstRect.y + x, color);
+                pntr_draw_point(dst, dstRect.x + y, dstRect.y + srcRect.width - 1 - x, color);
             }
         }
     }
@@ -8399,7 +8399,7 @@ static void _pntr_draw_image_quarter_turn(pntr_image* dst, pntr_image* src, pntr
  * @param srcRect The portion of the source image to draw. When the width or height are less than or equal to 0, the full image width or height are used.
  * @param posX Where to place the origin of the image, at the X coordinate.
  * @param posY Where to place the origin of the image, at the Y coordinate.
- * @param rotation The rotation to apply to the image, in degrees.
+ * @param rotation The rotation to apply to the image, in degrees, turning clockwise on screen. Negative values turn counterclockwise.
  * @param scaleX The scale of which to apply to the width of the image.
  * @param scaleY The scale of which to apply to the height of the image.
  * @param originX The X pivot of the rotation and scaling, in unrotated and unscaled source pixels, relative from the source rectangle. The source pixel there lands on posX.
@@ -8486,8 +8486,9 @@ PNTR_API void pntr_draw_image_rotozoom(pntr_image* dst, pntr_image* src, pntr_re
                 continue;
             }
 
-            float rotX = (float)(x - newWidth / 2) * cosTheta - (float)(y - newHeight / 2) * sinTheta + centerX;
-            float rotY = (float)(x - newWidth / 2) * sinTheta + (float)(y - newHeight / 2) * cosTheta + centerY;
+            // Back onto the source through the inverse of the clockwise rotation.
+            float rotX = (float)(x - newWidth / 2) * cosTheta + (float)(y - newHeight / 2) * sinTheta + centerX;
+            float rotY = -(float)(x - newWidth / 2) * sinTheta + (float)(y - newHeight / 2) * cosTheta + centerY;
 
             srcX = rotX / scaleX;
             srcY = rotY / scaleY;
@@ -8534,7 +8535,8 @@ PNTR_API void pntr_draw_image_rotozoom(pntr_image* dst, pntr_image* src, pntr_re
  *
  * @param image The image to rotate.
  * @param degrees The desired amount to rotate the image in degrees, turning clockwise on
- * screen. Any value is accepted and normalized into 0 to 360.
+ * screen, the same as pntr_draw_image_rotated() and the arcs. Negative values turn
+ * counterclockwise. Any value is accepted and normalized into 0 to 360.
  * @param filter Filter to be applied during the rotation. PNTR_FILTER_BILINEAR and
  * PNTR_FILTER_NEARESTNEIGHBOR are supported. The quarter turns map whole pixels onto
  * whole pixels, so the filter makes no difference to them.
@@ -8635,7 +8637,7 @@ PNTR_API pntr_color pntr_color_bilinear_interpolate(pntr_color color00, pntr_col
  * @param src Pointer to the source image that will be drawn onto the destination image.
  * @param posX Where to place the offset of the rotated image, at the X coordinate.
  * @param posY Where to place the offset of the rotated image, at the Y coordinate.
- * @param degrees The degrees of rotation.
+ * @param degrees The degrees of rotation, turning clockwise on screen. Negative values turn counterclockwise.
  * @param offsetX The X pivot of the rotation, in unrotated source pixels. The source pixel there lands on posX.
  * @param offsetY The Y pivot of the rotation, in unrotated source pixels. The source pixel there lands on posY.
  * @param filter Filter to be applied during the rotation. PNTR_FILTER_BILINEAR and PNTR_FILTER_NEARESTNEIGHBOR are supported.
@@ -8670,7 +8672,7 @@ PNTR_API void pntr_draw_image_rotated(pntr_image* dst, pntr_image* src, int posX
  * @param srcRect The portion of the source image to draw. When the width or height are less than or equal to 0, the full image width or height are used.
  * @param posX Where to place the offset of the rotated image, at the X coordinate.
  * @param posY Where to place the offset of the rotated image, at the Y coordinate.
- * @param degrees The degrees of rotation.
+ * @param degrees The degrees of rotation, turning clockwise on screen. Negative values turn counterclockwise.
  * @param offsetX The X pivot of the rotation, in unrotated source pixels, relative from the source rectangle. The source pixel there lands on posX.
  * @param offsetY The Y pivot of the rotation, in unrotated source pixels, relative from the source rectangle. The source pixel there lands on posY.
  * @param filter Filter to be applied during the rotation. PNTR_FILTER_BILINEAR and PNTR_FILTER_NEARESTNEIGHBOR are supported.
@@ -8747,8 +8749,9 @@ PNTR_API void pntr_draw_image_rotated_rec(pntr_image* dst, pntr_image* src, pntr
                 continue;
             }
 
-            srcX = (float)(x - newWidth / 2) * cosTheta - (float)(y - newHeight / 2) * sinTheta + centerX;
-            srcY = (float)(x - newWidth / 2) * sinTheta + (float)(y - newHeight / 2) * cosTheta + centerY;
+            // Back onto the source through the inverse of the clockwise rotation.
+            srcX = (float)(x - newWidth / 2) * cosTheta + (float)(y - newHeight / 2) * sinTheta + centerX;
+            srcY = -(float)(x - newWidth / 2) * sinTheta + (float)(y - newHeight / 2) * cosTheta + centerY;
 
             // Only draw from the source rectangle.
             if (srcX < 0 || srcX >= (float)srcRect.width || srcY < 0 || srcY >= (float)srcRect.height) {
