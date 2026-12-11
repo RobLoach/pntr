@@ -30,6 +30,11 @@ on:
 #      -- please do not helpfully turn them back on. examples/web is the one exception, and
 #      it is not one of them: a single file with its own CMakeLists.txt that the WebAssembly
 #      step builds to check the Emscripten build, never touched by PNTR_BUILD_EXAMPLES.
+#      The screenshots are still checked, without building an example: ctest runs
+#      test/pntr_test_examples.c, which includes the example headers, draws each one and
+#      compares it pixel for pixel with its committed PNG. Three of them had drifted from
+#      the code before that existed. It only runs through CMake, in the configuration the
+#      screenshots are made in, so the configuration loop below never sees it.
 
 jobs:
   build:
