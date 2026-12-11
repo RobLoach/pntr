@@ -4218,6 +4218,222 @@ MODULE(pntr, {
             pntr_unload_image(image);
         });
 
+        IT("Lengths and spans past the int range are clipped rather than overflowed", {
+            // Each of these overflowed an int, which UndefinedBehaviorSanitizer reports:
+            // negating the most negative length, the distance between endpoints at
+            // opposite ends of the range, and the row width of a circle that reaches
+            // past it.
+            pntr_image* image = pntr_test_canvas(20, 20);
+            NEQUALS(image, NULL);
+
+            // A negative length reaches back from the position, so this covers x = 10
+            // + INT_MIN through x = 9, which is the first ten pixels of the row.
+            pntr_draw_line_horizontal(image, 10, 5, INT_MIN, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 10);
+            EQUALS(pntr_test_painted(image, 0, 5), true);
+            EQUALS(pntr_test_painted(image, 9, 5), true);
+            EQUALS(pntr_test_painted(image, 10, 5), false);
+            pntr_draw_line_vertical(image, 15, 10, INT_MIN, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 20);
+
+            // Entirely to the left of, and above, the canvas.
+            pntr_draw_line_horizontal(image, 0, 0, INT_MIN, PNTR_RED);
+            pntr_draw_line_vertical(image, 0, 0, INT_MIN, PNTR_RED);
+            pntr_draw_line_horizontal(image, INT_MIN, 0, -1, PNTR_RED);
+            pntr_draw_line_vertical(image, 0, INT_MIN, -1, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 20);
+
+            // A position plus a length past INT_MAX reaches the right edge.
+            pntr_draw_line_horizontal(image, 10, 19, INT_MAX, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 30);
+
+            pntr_unload_image(image);
+
+            // The endpoints of these are more than INT_MAX apart. Both diagonals are
+            // y = x, so each crosses the canvas one pixel per row.
+            image = pntr_test_canvas(20, 20);
+            NEQUALS(image, NULL);
+            pntr_draw_line(image, INT_MIN, INT_MIN, INT_MAX, INT_MAX, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 20);
+            EQUALS(pntr_test_painted(image, 0, 0), true);
+            EQUALS(pntr_test_painted(image, 19, 19), true);
+            pntr_unload_image(image);
+
+            image = pntr_test_canvas(20, 20);
+            NEQUALS(image, NULL);
+            pntr_draw_line_aa(image, INT_MIN, INT_MIN, INT_MAX, INT_MAX, PNTR_RED);
+            EQUALS(pntr_test_painted(image, 10, 10), true);
+            EQUALS(pntr_test_painted(image, 10, 0), false);
+            pntr_unload_image(image);
+
+            // The same distance along one axis takes the straight line shortcut.
+            image = pntr_test_canvas(20, 20);
+            NEQUALS(image, NULL);
+            pntr_draw_line(image, INT_MIN, 7, INT_MAX, 7, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 20);
+            pntr_draw_line_thick(image, 3, INT_MAX, 3, INT_MIN, 3, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 20 + 3 * 20 - 3);
+            pntr_draw_line_aa(image, 12, INT_MIN, 12, INT_MAX, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 20 + 3 * 20 - 3 + 20 - 1);
+            pntr_unload_image(image);
+
+            // None of this triangle's edges come near the canvas.
+            image = pntr_test_canvas(20, 20);
+            NEQUALS(image, NULL);
+            pntr_draw_triangle_thick(image, INT_MAX, INT_MAX, INT_MIN, 0, 0, INT_MIN, 3, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 0);
+            pntr_unload_image(image);
+
+            // A radius of INT_MAX covers the canvas, and its rows are as wide as two of
+            // them. Only the rows on the canvas are walked, so this finishes.
+            image = pntr_test_canvas(20, 20);
+            NEQUALS(image, NULL);
+            pntr_draw_circle_fill(image, 0, 0, INT_MAX, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 20 * 20);
+            pntr_unload_image(image);
+
+            // The outline of the same circle is nowhere near the canvas.
+            image = pntr_test_canvas(20, 20);
+            NEQUALS(image, NULL);
+            pntr_draw_circle(image, 10, 10, INT_MAX, PNTR_RED);
+            pntr_draw_circle(image, 10, 10, INT_MIN, PNTR_RED);
+            pntr_draw_circle_thick(image, 10, 10, INT_MAX, 3, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 0);
+
+            // An ellipse with a radius of zero on one axis is a line through its center.
+            pntr_draw_ellipse(image, 10, 4, INT_MAX, 0, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 20);
+            pntr_draw_ellipse_fill(image, 4, 10, 0, INT_MAX, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 20 + 20 - 1);
+            pntr_unload_image(image);
+        });
+
+        IT("Image and text draws at the end of the int range draw nothing", {
+            // The scaled, rotated and text draws added the drawn size, or the advance of
+            // each glyph, to a position this close to INT_MAX.
+            pntr_image* image = pntr_test_canvas(20, 20);
+            NEQUALS(image, NULL);
+            pntr_image* sprite = pntr_gen_image_color(8, 8, PNTR_RED);
+            NEQUALS(sprite, NULL);
+            pntr_font* font = pntr_load_font_default();
+            NEQUALS(font, NULL);
+
+            int far = INT_MAX - 2;
+            pntr_draw_image_scaled(image, sprite, far, far, 3.0f, 3.0f, 0.0f, 0.0f, PNTR_FILTER_NEARESTNEIGHBOR, PNTR_WHITE);
+            pntr_draw_image_scaled(image, sprite, far, far, 3.0f, 3.0f, 0.0f, 0.0f, PNTR_FILTER_BILINEAR, PNTR_WHITE);
+            pntr_draw_image_dest_rec(image, sprite, PNTR_CLITERAL(pntr_rectangle) { 0, 0, 8, 8 }, PNTR_CLITERAL(pntr_rectangle) { far, far, 100, 100 }, PNTR_FILTER_BILINEAR, PNTR_WHITE);
+            pntr_draw_image_rotated(image, sprite, far, far, 45.0f, 0.0f, 0.0f, PNTR_FILTER_BILINEAR);
+            pntr_draw_image_rotated(image, sprite, far, far, 90.0f, 0.0f, 0.0f, PNTR_FILTER_NEARESTNEIGHBOR);
+            pntr_draw_image_rotated(image, sprite, far, far, 0.0f, -10.0f, -10.0f, PNTR_FILTER_NEARESTNEIGHBOR);
+            pntr_draw_image_rotozoom(image, sprite, PNTR_CLITERAL(pntr_rectangle) { 0, 0, 8, 8 }, far, far, 30.0f, 2.0f, 2.0f, 0.0f, 0.0f, PNTR_FILTER_BILINEAR, PNTR_WHITE);
+            pntr_draw_text(image, font, "Hello\nWorld", far, far, PNTR_RED);
+            pntr_draw_text_wrapped(image, font, "Hello world foo", far, far, 10, PNTR_RED);
+            pntr_draw_text_aligned(image, font, "Hello", INT_MIN, 0, PNTR_TEXT_ALIGN_RIGHT, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 0);
+
+            pntr_unload_font(font);
+            pntr_unload_image(sprite);
+            pntr_unload_image(image);
+        });
+
+        IT("pntr_draw_image_scaled(PNTR_FILTER_NEARESTNEIGHBOR) of a wide source or a large upscale", {
+            // The 16.16 ratio was an int, so a source 32768 pixels or wider overflowed it,
+            // the same as pntr_image_resize() once did.
+            pntr_image* image = pntr_test_canvas(20, 2);
+            NEQUALS(image, NULL);
+            pntr_image* wide = pntr_gen_image_color(40000, 2, PNTR_RED);
+            NEQUALS(wide, NULL);
+            pntr_draw_image_scaled(image, wide, 0, 0, 0.5f, 1.0f, 0.0f, 0.0f, PNTR_FILTER_NEARESTNEIGHBOR, PNTR_WHITE);
+            EQUALS(pntr_test_painted_count(image), 20 * 2);
+            pntr_unload_image(wide);
+            pntr_unload_image(image);
+
+            // The + 1 on the ratio stepped the last columns of a 1000 times upscale one
+            // pixel past the end of the source row, which AddressSanitizer reports.
+            image = pntr_test_canvas(1000, 1);
+            NEQUALS(image, NULL);
+            pntr_image* pixel = pntr_gen_image_color(1, 1, PNTR_RED);
+            NEQUALS(pixel, NULL);
+            pntr_draw_image_scaled(image, pixel, 0, 0, 1000.0f, 1.0f, 0.0f, 0.0f, PNTR_FILTER_NEARESTNEIGHBOR, PNTR_WHITE);
+            EQUALS(pntr_test_painted_count(image), 1000);
+            COLOREQUALS(pntr_image_get_color(image, 999, 0), PNTR_RED);
+            pntr_unload_image(pixel);
+            pntr_unload_image(image);
+        });
+
+        IT("Floats that are infinite, not a number, or too large for an int", {
+            // Built at run time, since math.h, and with it NAN and INFINITY, is only
+            // included with PNTR_ENABLE_MATH.
+            volatile float big = 3.0e38f;
+            float infinity = big * big;
+            float notANumber = infinity - infinity;
+
+            pntr_image* sprite = pntr_gen_image_color(8, 8, PNTR_RED);
+            NEQUALS(sprite, NULL);
+
+            // pntr_image_rotate() normalized the angle with a cast to int, which is
+            // undefined for all three.
+            pntr_set_error(PNTR_ERROR_NONE);
+            EQUALS(pntr_image_rotate(sprite, notANumber, PNTR_FILTER_BILINEAR), NULL);
+            EQUALS(pntr_get_error_code(), PNTR_ERROR_INVALID_ARGS);
+            EQUALS(pntr_image_rotate(sprite, infinity, PNTR_FILTER_BILINEAR), NULL);
+            EQUALS(pntr_image_rotate(sprite, -infinity, PNTR_FILTER_BILINEAR), NULL);
+            pntr_image* rotated = pntr_image_rotate(sprite, 1.0e30f, PNTR_FILTER_BILINEAR);
+            NEQUALS(rotated, NULL);
+            pntr_unload_image(rotated);
+
+            // pntr_image_scale() cast the scaled size to an int.
+            pntr_set_error(PNTR_ERROR_NONE);
+            EQUALS(pntr_image_scale(sprite, notANumber, 2.0f, PNTR_FILTER_BILINEAR), NULL);
+            EQUALS(pntr_get_error_code(), PNTR_ERROR_INVALID_ARGS);
+            EQUALS(pntr_image_scale(sprite, 2.0f, infinity, PNTR_FILTER_BILINEAR), NULL);
+            EQUALS(pntr_image_scale(sprite, 1.0e10f, 1.0e10f, PNTR_FILTER_BILINEAR), NULL);
+
+            pntr_font* font = pntr_load_font_default();
+            NEQUALS(font, NULL);
+            EQUALS(pntr_font_scale(font, notANumber, 1.0f, PNTR_FILTER_NEARESTNEIGHBOR), NULL);
+            EQUALS(pntr_font_scale(font, 1.0f, infinity, PNTR_FILTER_NEARESTNEIGHBOR), NULL);
+            pntr_unload_font(font);
+
+            // None of these have anything to draw.
+            pntr_image* image = pntr_test_canvas(20, 20);
+            NEQUALS(image, NULL);
+            pntr_draw_image_scaled(image, sprite, 0, 0, notANumber, 1.0f, 0.0f, 0.0f, PNTR_FILTER_BILINEAR, PNTR_WHITE);
+            pntr_draw_image_scaled(image, sprite, 0, 0, 1.0f, infinity, 0.0f, 0.0f, PNTR_FILTER_NEARESTNEIGHBOR, PNTR_WHITE);
+            pntr_draw_image_rotated(image, sprite, 5, 5, notANumber, 0.0f, 0.0f, PNTR_FILTER_BILINEAR);
+            pntr_draw_image_rotated(image, sprite, 5, 5, infinity, 0.0f, 0.0f, PNTR_FILTER_NEARESTNEIGHBOR);
+            pntr_draw_image_rotozoom(image, sprite, PNTR_CLITERAL(pntr_rectangle) { 0, 0, 8, 8 }, 5, 5, notANumber, 1.0f, 1.0f, 0.0f, 0.0f, PNTR_FILTER_BILINEAR, PNTR_WHITE);
+            pntr_draw_image_rotozoom(image, sprite, PNTR_CLITERAL(pntr_rectangle) { 0, 0, 8, 8 }, 5, 5, 30.0f, infinity, 1.0f, 0.0f, 0.0f, PNTR_FILTER_BILINEAR, PNTR_WHITE);
+            pntr_draw_arc(image, 5, 5, notANumber, 0.0f, 90.0f, 0, PNTR_RED);
+            pntr_draw_arc(image, 5, 5, 10.0f, 0.0f, notANumber, 0, PNTR_RED);
+            pntr_draw_arc_fill(image, 5, 5, infinity, 0.0f, 90.0f, 0, PNTR_RED);
+            // This one used to spend more than 30 seconds stepping points in from where
+            // an undefined cast had put them.
+            pntr_draw_arc_thick(image, 5, 5, 10.0f, 0.0f, infinity, 0, 3, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 0);
+
+            // A pivot that is not a number is treated as zero rather than cast.
+            pntr_draw_image_rotated(image, sprite, 0, 0, 45.0f, notANumber, notANumber, PNTR_FILTER_BILINEAR);
+            pntr_draw_image_scaled(image, sprite, 0, 0, 1.0f, 1.0f, notANumber, notANumber, PNTR_FILTER_NEARESTNEIGHBOR, PNTR_WHITE);
+            NEQUALS(pntr_test_painted_count(image), 0);
+            pntr_unload_image(image);
+
+            // A scale too large for an int is clamped, and only the part of it on the
+            // canvas is walked. This took 25 seconds when every row and column was.
+            image = pntr_test_canvas(20, 20);
+            NEQUALS(image, NULL);
+            pntr_draw_image_scaled(image, sprite, 0, 0, 1.0e9f, 1.0e9f, 0.0f, 0.0f, PNTR_FILTER_NEARESTNEIGHBOR, PNTR_WHITE);
+            EQUALS(pntr_test_painted_count(image), 20 * 20);
+            pntr_unload_image(image);
+
+            image = pntr_test_canvas(20, 20);
+            NEQUALS(image, NULL);
+            pntr_draw_image_rotozoom(image, sprite, PNTR_CLITERAL(pntr_rectangle) { 0, 0, 8, 8 }, 10, 10, 30.0f, 1.0e30f, 1.0e30f, 4.0f, 4.0f, PNTR_FILTER_NEARESTNEIGHBOR, PNTR_WHITE);
+            pntr_unload_image(image);
+
+            pntr_unload_image(sprite);
+        });
+
         IT("pntr_draw_rectangle() stops short of its width and height", {
             pntr_image* image = pntr_test_canvas(40, 40);
             NEQUALS(image, NULL);

@@ -1178,7 +1178,15 @@ extern "C" {
          */
         static float _pntr_normalize_anglef(float x) {
             const float tau = PNTR_PI * 2.0f;
-            long quotient = (long)(x / tau);
+            float turns = x / tau;
+
+            // Past the range of the cast below, a float has no fraction of a turn left to
+            // keep, and infinity or not a number has no angle at all. All of them would be
+            // undefined to cast, so they're treated as no turn.
+            if (!(turns > -2147483648.0f && turns < 2147483648.0f)) {
+                return 0.0f;
+            }
+            long quotient = (long)turns;
             x -= (float)quotient * tau;
             if (x > PNTR_PI) {
                 x -= tau;
@@ -1327,7 +1335,36 @@ extern "C" {
          *
          * @see https://en.cppreference.com/w/c/numeric/math/fmod
          */
-        #define PNTR_FMODF(dividend, divisor) ((divisor) == 0.0f ? 0.0f : (dividend) - (float)((int)((dividend) / (divisor))) * (divisor))
+        #define PNTR_FMODF(dividend, divisor) _pntr_fmodf((dividend), (divisor))
+
+        /**
+         * @internal
+         *
+         * @see PNTR_FMODF
+         */
+        static float _pntr_fmodf(float dividend, float divisor) {
+            if (divisor == 0.0f) {
+                return 0.0f;
+            }
+
+            // An infinite or not a number dividend has no remainder, which fmodf() reports
+            // as not a number, and an infinite divisor leaves all of the dividend over.
+            if (dividend - dividend != 0.0f || divisor != divisor) {
+                return dividend - dividend + divisor - divisor;
+            }
+            if (divisor - divisor != 0.0f) {
+                return dividend;
+            }
+
+            // A quotient past the int range would be undefined to cast, and a float that
+            // large is a whole number anyway, so nothing is taken to be left over.
+            float quotient = dividend / divisor;
+            if (!(quotient > -2147483648.0f && quotient < 2147483648.0f)) {
+                return 0.0f;
+            }
+
+            return dividend - (float)((int)quotient) * divisor;
+        }
     #endif  // PNTR_FMOD
 #else
     #ifndef PNTR_SINF
@@ -1913,6 +1950,11 @@ static void _pntr_arc_point(float radius, float angle, int* offsetX, int* offset
     // Clamped, so a huge radius can't overflow the casts and squares below. It's off the
     // image either way.
     radius = PNTR_MIN(radius, 1.0e9f);
+
+    // A sweep wide enough to overflow a float steps by infinity, which has no direction.
+    if (angle - angle != 0.0f) {
+        angle = 0.0f;
+    }
     float cosine = PNTR_COSF(angle);
     float sine = PNTR_SINF(angle);
 
@@ -1984,6 +2026,98 @@ static int _pntr_float_to_int_clamped(float value) {
     }
 
     return (int)value;
+}
+
+/**
+ * Whether a float is a finite number, rather than infinity or not a number.
+ *
+ * @details Written without isfinite(), since math.h is only pulled in with
+ * PNTR_ENABLE_MATH. Subtracting a value from itself is zero for every finite value, and not
+ * a number for both infinities and for not a number.
+ *
+ * @param value The value to check.
+ *
+ * @return True when the value is finite.
+ *
+ * @internal
+ */
+static bool _pntr_is_finite(float value) {
+    return value - value == 0.0f;
+}
+
+/**
+ * Floor a float into an int without overflowing it.
+ *
+ * @details The value is clamped into the int range before it reaches PNTR_FLOORF(), whose
+ * fallback casts to an int itself, and before the result is cast. Not a number is zero.
+ *
+ * @param value The value to floor.
+ *
+ * @return The floored value, clamped to the range of an int.
+ *
+ * @internal
+ */
+static int _pntr_floor_to_int_clamped(float value) {
+    if (value != value) {
+        return 0;
+    }
+    if (value >= -(float)INT_MIN) {
+        return INT_MAX;
+    }
+    if (value <= (float)INT_MIN) {
+        return INT_MIN;
+    }
+
+    return _pntr_float_to_int_clamped(PNTR_FLOORF(value));
+}
+
+/**
+ * Ceil a float into an int without overflowing it.
+ *
+ * @param value The value to round up.
+ *
+ * @return The rounded up value, clamped to the range of an int, or zero for a value that is
+ * not a number.
+ *
+ * @internal
+ */
+static int _pntr_ceil_to_int_clamped(float value) {
+    if (value != value) {
+        return 0;
+    }
+    if (value >= -(float)INT_MIN) {
+        return INT_MAX;
+    }
+    if (value <= (float)INT_MIN) {
+        return INT_MIN;
+    }
+
+    return _pntr_float_to_int_clamped(PNTR_CEILF(value));
+}
+
+/**
+ * Paints the pixels from `left` to `right` inclusive on row `y`, clipped to the image.
+ *
+ * @details The ends are 64-bit, so a span reaching past either end of the int range is
+ * clipped rather than overflowing on its way into pntr_draw_line_horizontal().
+ *
+ * @internal
+ */
+static void _pntr_draw_span(pntr_image* dst, int64_t left, int64_t right, int64_t y, pntr_color color) {
+    if (y < (int64_t)dst->clip.y || y >= (int64_t)dst->clip.y + dst->clip.height) {
+        return;
+    }
+    if (left < (int64_t)dst->clip.x) {
+        left = (int64_t)dst->clip.x;
+    }
+    if (right >= (int64_t)dst->clip.x + dst->clip.width) {
+        right = (int64_t)dst->clip.x + dst->clip.width - 1;
+    }
+    if (left > right) {
+        return;
+    }
+
+    pntr_draw_line_horizontal(dst, (int)left, (int)y, (int)(right - left + 1), color);
 }
 
 /**
@@ -2556,6 +2690,118 @@ static void _pntr_draw_thick_point(pntr_image* dst, int x, int y, int thickness,
 }
 
 /**
+ * Trims a straight line to the part of it that can reach the clip, so its length fits an int.
+ *
+ * @details The line covers `first` through `first + distance` inclusive. Two endpoints at
+ * opposite ends of the int range are further apart than an int can hold, so the ends that
+ * are further outside the clip than the brush reaches are cut off first. Those ends could
+ * not have painted anything, and the caps the thick lines draw on them would have been off
+ * the image as well.
+ *
+ * @param first The first pixel of the line.
+ * @param distance How far the last pixel is from the first.
+ * @param clipStart Where the clip starts along the line.
+ * @param clipSize How long the clip is along the line.
+ * @param thickness The thickness of the line.
+ * @param start Where to put the first pixel of the trimmed line.
+ * @param length Where to put the length of the trimmed line.
+ *
+ * @return False when none of the line can reach the clip.
+ *
+ * @internal
+ */
+static bool _pntr_straight_line_span(int first, int64_t distance, int clipStart, int clipSize, int thickness, int* start, int* length) {
+    int64_t reach = (thickness <= 1) ? 0 : (int64_t)thickness / 2 + 1;
+    int64_t low = (int64_t)first;
+    int64_t high = low + distance;
+    if (low < (int64_t)clipStart - reach) {
+        low = (int64_t)clipStart - reach;
+    }
+    if (high > (int64_t)clipStart + clipSize - 1 + reach) {
+        high = (int64_t)clipStart + clipSize - 1 + reach;
+    }
+    if (low > high) {
+        return false;
+    }
+
+    *start = (int)low;
+    *length = (int)PNTR_MIN(high - low + 1, (int64_t)INT_MAX);
+    return true;
+}
+
+/**
+ * Cuts a line down to the part of it that lies within `margin` pixels of the clip.
+ *
+ * @details For lines whose endpoints are too far apart, or too far out, for the stepping
+ * that draws them: endpoints further apart than an int can hold overflow Bresenham's error
+ * terms, and a float loses whole pixels once it is past 2^24. The line is cut against the
+ * clip, grown by the margin, in doubles, which hold every int exactly, and the new ends are
+ * rounded to the nearest pixel. That can move the slope by a fraction of a pixel over the
+ * part that's left, which is far less than the line had already lost to the precision it
+ * was drawn with.
+ *
+ * @param dst The image whose clip the line is cut against.
+ * @param margin How far outside the clip the line is kept. At most 2^28, so that what is
+ * left of the line always fits an int.
+ * @param startPosX The X coordinate of the first endpoint, replaced with the new one.
+ * @param startPosY The Y coordinate of the first endpoint, replaced with the new one.
+ * @param endPosX The X coordinate of the second endpoint, replaced with the new one.
+ * @param endPosY The Y coordinate of the second endpoint, replaced with the new one.
+ *
+ * @return False when none of the line is that close to the clip.
+ *
+ * @internal
+ */
+static bool _pntr_clip_far_line(pntr_image* dst, int margin, int* startPosX, int* startPosY, int* endPosX, int* endPosY) {
+    double x0 = (double)*startPosX, y0 = (double)*startPosY;
+    double dx = (double)*endPosX - x0, dy = (double)*endPosY - y0;
+    double left = (double)dst->clip.x - margin;
+    double top = (double)dst->clip.y - margin;
+    double right = (double)dst->clip.x + dst->clip.width - 1 + margin;
+    double bottom = (double)dst->clip.y + dst->clip.height - 1 + margin;
+
+    // Liang-Barsky: each side of the box limits how much of the line, from 0 at the first
+    // endpoint to 1 at the second, can be inside it.
+    double p[4] = { -dx, dx, -dy, dy };
+    double q[4] = { x0 - left, right - x0, y0 - top, bottom - y0 };
+    double first = 0.0, last = 1.0;
+    for (int i = 0; i < 4; i++) {
+        if (p[i] == 0.0) {
+            if (q[i] < 0.0) {
+                return false;
+            }
+            continue;
+        }
+        double t = q[i] / p[i];
+        if (p[i] < 0.0) {
+            if (t > last) {
+                return false;
+            }
+            if (t > first) {
+                first = t;
+            }
+        }
+        else {
+            if (t < first) {
+                return false;
+            }
+            if (t < last) {
+                last = t;
+            }
+        }
+    }
+
+    // Inside the box, so well within the range of an int.
+    double points[4] = { x0 + first * dx, y0 + first * dy, x0 + last * dx, y0 + last * dy };
+    int* outputs[4] = { startPosX, startPosY, endPosX, endPosY };
+    for (int i = 0; i < 4; i++) {
+        *outputs[i] = (points[i] >= 0.0) ? (int)(points[i] + 0.5) : -(int)(-points[i] + 0.5);
+    }
+
+    return true;
+}
+
+/**
  * Shared Bresenham line stepping used by both the thin and thick line functions.
  *
  * @internal
@@ -2565,30 +2811,53 @@ static void _pntr_draw_line_core(pntr_image *dst, int startPosX, int startPosY, 
         return;
     }
 
-    int changeInX = (endPosX - startPosX);
-    int absChangeInX = (changeInX < 0) ? -changeInX : changeInX;
-    int changeInY = (endPosY - startPosY);
-    int absChangeInY = (changeInY < 0) ? -changeInY : changeInY;
+    // Widened, because two endpoints at opposite ends of the int range are further apart
+    // than an int can hold.
+    int64_t changeInX = (int64_t)endPosX - startPosX;
+    int64_t absChangeInX = (changeInX < 0) ? -changeInX : changeInX;
+    int64_t changeInY = (int64_t)endPosY - startPosY;
+    int64_t absChangeInY = (changeInY < 0) ? -changeInY : changeInY;
 
     // Drawing a straight line is fast. Both endpoints are painted, so the length is one
     // more than the distance between them, which also makes a line whose endpoints are
     // the same pixel paint that pixel.
-    if (startPosX == endPosX) {
-        if (thickness <= 1) {
-            pntr_draw_line_vertical(dst, startPosX, (startPosY > endPosY) ? endPosY : startPosY, absChangeInY + 1, color);
+    if (startPosX == endPosX || startPosY == endPosY) {
+        int start, length;
+        if (!_pntr_straight_line_span(
+                (startPosX == endPosX) ? PNTR_MIN(startPosY, endPosY) : PNTR_MIN(startPosX, endPosX),
+                (startPosX == endPosX) ? absChangeInY : absChangeInX,
+                (startPosX == endPosX) ? dst->clip.y : dst->clip.x,
+                (startPosX == endPosX) ? dst->clip.height : dst->clip.width,
+                thickness, &start, &length)) {
+            return;
+        }
+
+        if (startPosX == endPosX) {
+            if (thickness <= 1) {
+                pntr_draw_line_vertical(dst, startPosX, start, length, color);
+            }
+            else {
+                pntr_draw_line_vertical_thick(dst, startPosX, start, length, thickness, color);
+            }
         }
         else {
-            pntr_draw_line_vertical_thick(dst, startPosX, (startPosY > endPosY) ? endPosY : startPosY, absChangeInY + 1, thickness, color);
+            if (thickness <= 1) {
+                pntr_draw_line_horizontal(dst, start, startPosY, length, color);
+            }
+            else {
+                pntr_draw_line_horizontal_thick(dst, start, startPosY, length, thickness, color);
+            }
         }
         return;
     }
 
-    if (startPosY == endPosY) {
-        if (thickness <= 1) {
-            pntr_draw_line_horizontal(dst, (startPosX > endPosX) ? endPosX : startPosX, startPosY, absChangeInX + 1, color);
-        }
-        else {
-            pntr_draw_line_horizontal_thick(dst, (startPosX > endPosX) ? endPosX : startPosX, startPosY, absChangeInX + 1, thickness, color);
+    // The stepping below needs the span along each axis to fit an int, so a line between
+    // endpoints that are further apart than that is cut down to the part near the clip
+    // first. The brush reaches half the thickness past each point, so that much is kept.
+    if (absChangeInX > (int64_t)INT_MAX || absChangeInY > (int64_t)INT_MAX) {
+        int margin = (thickness <= 1) ? 1 : PNTR_MIN(thickness / 2 + 1, 1 << 28);
+        if (_pntr_clip_far_line(dst, margin, &startPosX, &startPosY, &endPosX, &endPosY)) {
+            _pntr_draw_line_core(dst, startPosX, startPosY, endPosX, endPosY, thickness, color);
         }
         return;
     }
@@ -2767,14 +3036,24 @@ PNTR_API void pntr_draw_line_aa(pntr_image* dst, int startPosX, int startPosY, i
         return;
     }
 
-    int absDx = (endPosX > startPosX) ? endPosX - startPosX : startPosX - endPosX;
-    int absDy = (endPosY > startPosY) ? endPosY - startPosY : startPosY - endPosY;
-    if (absDx == 0) {
-        pntr_draw_line_vertical(dst, startPosX, (startPosY < endPosY) ? startPosY : endPosY, absDy + 1, color);
-        return;
+    // A float only holds every whole pixel up to 2^24, and the casts back to an int below
+    // are undefined past the int range, so a line with an endpoint further out than that
+    // is cut down to the part of it near the clip first. Two pixels of margin keeps the
+    // endpoints of a line that only grazes the clip.
+    const int precise = 1 << 24;
+    if (startPosX < -precise || startPosX > precise || startPosY < -precise || startPosY > precise ||
+            endPosX < -precise || endPosX > precise || endPosY < -precise || endPosY > precise) {
+        if (!_pntr_clip_far_line(dst, 2, &startPosX, &startPosY, &endPosX, &endPosY)) {
+            return;
+        }
     }
-    else if (absDy == 0) {
-        pntr_draw_line_horizontal(dst, (startPosX < endPosX) ? startPosX : endPosX, startPosY, absDx + 1, color);
+
+    // Widened, because two endpoints at opposite ends of the int range are further apart
+    // than an int can hold.
+    int64_t absDx = (endPosX > startPosX) ? (int64_t)endPosX - startPosX : (int64_t)startPosX - endPosX;
+    int64_t absDy = (endPosY > startPosY) ? (int64_t)endPosY - startPosY : (int64_t)startPosY - endPosY;
+    if (absDx == 0 || absDy == 0) {
+        _pntr_draw_line_core(dst, startPosX, startPosY, endPosX, endPosY, 1, color);
         return;
     }
 
@@ -2833,7 +3112,18 @@ PNTR_API void pntr_draw_line_aa(pntr_image* dst, int startPosX, int startPosY, i
     else
         pntr_draw_point(dst, xpxl2, _pntr_add_clamped(ypxl2, 1), color);
 
-    for (int x = xpxl1 + 1; x < xpxl2; x++) {
+    // Only the steps that land inside the clip are worth walking. Without this a line costs
+    // its full length however little of it is on the image.
+    int clipStart = steep ? dst->clip.y : dst->clip.x;
+    int clipEnd = clipStart + (steep ? dst->clip.height : dst->clip.width);
+    int firstX = xpxl1 + 1;
+    int lastX = (xpxl2 < clipEnd) ? xpxl2 : clipEnd;
+    if (firstX < clipStart) {
+        intery += gradient * (float)(clipStart - firstX);
+        firstX = clipStart;
+    }
+
+    for (int x = firstX; x < lastX; x++) {
         frac = intery - PNTR_FLOORF(intery);
         int iy = (int)PNTR_FLOORF(intery);
 
@@ -3006,21 +3296,25 @@ PNTR_API void pntr_draw_polyline_thick(pntr_image* dst, pntr_vector* points, int
  *
  */
 PNTR_API void pntr_draw_line_horizontal(pntr_image* dst, int posX, int posY, int width, pntr_color color) {
-    if (width < 0) {
-        posX += width;
-        width = -width;
-    }
-    if (color.rgba.a == 0 || dst == NULL || posY < dst->clip.y || posY >= dst->clip.y + dst->clip.height || posX >= dst->clip.x + dst->clip.width || posX + width < dst->clip.x) {
+    if (color.rgba.a == 0 || dst == NULL || posY < dst->clip.y || posY >= dst->clip.y + dst->clip.height) {
         return;
     }
 
-    if (posX < dst->clip.x) {
-        width += posX - dst->clip.x;
-        posX = dst->clip.x;
+    // The ends are found in 64 bits, since a position near the end of the int range plus
+    // the width, or the negation of the most negative width, overflows an int.
+    int64_t left = (width < 0) ? (int64_t)posX + width : (int64_t)posX;
+    int64_t right = (width < 0) ? (int64_t)posX : (int64_t)posX + width;
+    if (left < (int64_t)dst->clip.x) {
+        left = (int64_t)dst->clip.x;
     }
-    if (posX + width >= dst->clip.x + dst->clip.width) {
-        width = dst->clip.x + dst->clip.width - posX;
+    if (right > (int64_t)dst->clip.x + dst->clip.width) {
+        right = (int64_t)dst->clip.x + dst->clip.width;
     }
+    if (left >= right) {
+        return;
+    }
+    posX = (int)left;
+    width = (int)(right - left);
 
     if (color.rgba.a == 255) {
         pntr_put_horizontal_line_unsafe(dst, posX, posY, width, color);
@@ -3089,21 +3383,25 @@ PNTR_API void pntr_draw_line_horizontal_thick(pntr_image* dst, int posX, int pos
  *
  */
 PNTR_API void pntr_draw_line_vertical(pntr_image* dst, int posX, int posY, int height, pntr_color color) {
-    if (height < 0) {
-        posY += height;
-        height = -height;
-    }
-    if (color.rgba.a == 0 || dst == NULL || posX < dst->clip.x || posX >= dst->clip.x + dst->clip.width || posY >= dst->clip.y + dst->clip.height || posY + height < dst->clip.y) {
+    if (color.rgba.a == 0 || dst == NULL || posX < dst->clip.x || posX >= dst->clip.x + dst->clip.width) {
         return;
     }
 
-    if (posY < dst->clip.y) {
-        height += posY - dst->clip.y;
-        posY = dst->clip.y;
+    // The ends are found in 64 bits, since a position near the end of the int range plus
+    // the height, or the negation of the most negative height, overflows an int.
+    int64_t top = (height < 0) ? (int64_t)posY + height : (int64_t)posY;
+    int64_t bottom = (height < 0) ? (int64_t)posY : (int64_t)posY + height;
+    if (top < (int64_t)dst->clip.y) {
+        top = (int64_t)dst->clip.y;
     }
-    if (posY + height >= dst->clip.y + dst->clip.height) {
-        height = dst->clip.y + dst->clip.height - posY;
+    if (bottom > (int64_t)dst->clip.y + dst->clip.height) {
+        bottom = (int64_t)dst->clip.y + dst->clip.height;
     }
+    if (top >= bottom) {
+        return;
+    }
+    posY = (int)top;
+    height = (int)(bottom - top);
 
     if (color.rgba.a == 255) {
         for (int y = 0; y < height; y++) {
@@ -3421,45 +3719,85 @@ PNTR_API void pntr_draw_rectangle_gradient(pntr_image* dst, int x, int y, int wi
  * @internal
  */
 static void _pntr_draw_circle_points(pntr_image* dst, int centerX, int centerY, int radius, int thickness, pntr_color color) {
-    int largestX = radius;
-
     // Widened, because squaring a radius over 46340 overflows an int, and the sum of two
     // squares overflows at about 32767.
     int64_t r2 = (int64_t)radius * (int64_t)radius;
+
+    // Every row paints (x, y) and (y, x) mirrored, so it can only reach the clip when y
+    // puts centerY + y or centerY - y on it, or centerX + y or centerX - y. Those are the
+    // four ranges of rows below, sorted, and only they are walked, so a huge circle costs
+    // what lands on the image rather than its whole outline. The brush reaches half the
+    // thickness past each point, so the clip is grown by that much.
+    int64_t reach = (thickness <= 1) ? 0 : (int64_t)thickness / 2 + 1;
+    int64_t left = (int64_t)dst->clip.x - reach;
+    int64_t right = (int64_t)dst->clip.x + dst->clip.width - 1 + reach;
+    int64_t top = (int64_t)dst->clip.y - reach;
+    int64_t bottom = (int64_t)dst->clip.y + dst->clip.height - 1 + reach;
+    int64_t ranges[4][2] = {
+        { top - centerY, bottom - centerY },
+        { centerY - bottom, centerY - top },
+        { left - centerX, right - centerX },
+        { centerX - right, centerX - left }
+    };
+    for (int i = 1; i < 4; i++) {
+        for (int j = i; j > 0 && ranges[j][0] < ranges[j - 1][0]; j--) {
+            int64_t first = ranges[j][0], last = ranges[j][1];
+            ranges[j][0] = ranges[j - 1][0];
+            ranges[j][1] = ranges[j - 1][1];
+            ranges[j - 1][0] = first;
+            ranges[j - 1][1] = last;
+        }
+    }
 
     // Only the first eighth of the circle is walked, and the other seven are mirrored
     // from it. Walking a whole quarter would reach both (x, y) and (y, x), and the eight
     // points mirrored from one of those are the same eight points as the other, so every
     // pixel would be painted twice and a semi-transparent color blended twice with it.
-    for (int y = 0; y <= radius; ++y) {
-        int64_t y2 = (int64_t)y * (int64_t)y;
-        int x = largestX;
-        while (x > 0 && (int64_t)x * (int64_t)x + y2 > r2) {
-            --x;
+    int64_t next = 0;
+    for (int i = 0; i < 4; i++) {
+        int64_t first = PNTR_MAX(ranges[i][0], next);
+        int64_t last = PNTR_MIN(ranges[i][1], (int64_t)radius);
+        if (first > last) {
+            continue;
         }
-        if (y > x) {
-            break;
-        }
-        largestX = x;
+        next = last + 1;
 
-        // Mirroring collapses on the axes and on the diagonal, so the points that would
-        // repeat are skipped rather than painted again. The walk stops as soon as y
-        // passes x, so x only ever reaches zero on the center row of a radius of zero,
-        // which is the one time the horizontal mirror folds onto itself.
-        _pntr_draw_thick_point(dst, centerX + x, centerY + y, thickness, color);
-        if (x != 0) {
-            _pntr_draw_thick_point(dst, centerX - x, centerY + y, thickness, color);
-        }
-        if (y != 0) {
-            _pntr_draw_thick_point(dst, centerX + x, centerY - y, thickness, color);
-            _pntr_draw_thick_point(dst, centerX - x, centerY - y, thickness, color);
-        }
-        if (x != y) {
-            _pntr_draw_thick_point(dst, centerX + y, centerY + x, thickness, color);
-            _pntr_draw_thick_point(dst, centerX + y, centerY - x, thickness, color);
+        // The furthest x within the radius on the first row, which the walk would have
+        // narrowed down to by the time it got there.
+        int x = (int)_pntr_isqrt(r2 - first * first);
+        for (int y = (int)first; y <= (int)last; ++y) {
+            int64_t y2 = (int64_t)y * (int64_t)y;
+            while (x > 0 && (int64_t)x * (int64_t)x + y2 > r2) {
+                --x;
+            }
+            if (y > x) {
+                return;
+            }
+
+            // Mirroring collapses on the axes and on the diagonal, so the points that would
+            // repeat are skipped rather than painted again. The walk stops as soon as y
+            // passes x, so x only ever reaches zero on the center row of a radius of zero,
+            // which is the one time the horizontal mirror folds onto itself. Clamped, so a
+            // radius reaching past the end of the int range can't overflow.
+            int rightX = _pntr_add_clamped(centerX, x), leftX = _pntr_add_clamped(centerX, -x);
+            int belowY = _pntr_add_clamped(centerY, y), aboveY = _pntr_add_clamped(centerY, -y);
+            _pntr_draw_thick_point(dst, rightX, belowY, thickness, color);
+            if (x != 0) {
+                _pntr_draw_thick_point(dst, leftX, belowY, thickness, color);
+            }
             if (y != 0) {
-                _pntr_draw_thick_point(dst, centerX - y, centerY + x, thickness, color);
-                _pntr_draw_thick_point(dst, centerX - y, centerY - x, thickness, color);
+                _pntr_draw_thick_point(dst, rightX, aboveY, thickness, color);
+                _pntr_draw_thick_point(dst, leftX, aboveY, thickness, color);
+            }
+            if (x != y) {
+                int rightY = _pntr_add_clamped(centerX, y), leftY = _pntr_add_clamped(centerX, -y);
+                int belowX = _pntr_add_clamped(centerY, x), aboveX = _pntr_add_clamped(centerY, -x);
+                _pntr_draw_thick_point(dst, rightY, belowX, thickness, color);
+                _pntr_draw_thick_point(dst, rightY, aboveX, thickness, color);
+                if (y != 0) {
+                    _pntr_draw_thick_point(dst, leftY, belowX, thickness, color);
+                    _pntr_draw_thick_point(dst, leftY, aboveX, thickness, color);
+                }
             }
         }
     }
@@ -3492,7 +3830,7 @@ PNTR_API void pntr_draw_circle(pntr_image* dst, int centerX, int centerY, int ra
     }
 
     if (radius < 0) {
-        radius = -radius;
+        radius = (radius == INT_MIN) ? INT_MAX : -radius;
     }
 
     // Check that the circle is in the bounds.
@@ -3523,7 +3861,7 @@ PNTR_API void pntr_draw_circle(pntr_image* dst, int centerX, int centerY, int ra
  */
 PNTR_API void pntr_draw_circle_fill(pntr_image* dst, int centerX, int centerY, int radius, pntr_color color) {
     if (radius < 0) {
-        radius = -radius;
+        radius = (radius == INT_MIN) ? INT_MAX : -radius;
     }
 
     // Widened, because a center near the end of the int range plus its radius overflows.
@@ -3531,24 +3869,25 @@ PNTR_API void pntr_draw_circle_fill(pntr_image* dst, int centerX, int centerY, i
         return;
     }
 
-    int largestX = radius;
     // Widened, because squaring a radius over 46340 overflows an int, and the sum of two
     // squares overflows at about 32767.
     int64_t r2 = (int64_t)radius * (int64_t)radius;
-    for (int y = 0; y <= radius; ++y) {
-        int64_t y2 = (int64_t)y * (int64_t)y;
-        for (int x = largestX; x >= 0; --x) {
-            if ((int64_t)x * (int64_t)x + y2 <= r2) {
-                // The row reaches both centerX - x and centerX + x, which is what keeps
-                // the fill symmetric and lets it reach the outline on the right. At the
-                // center both halves are the same row, so it is only painted once.
-                pntr_draw_line_horizontal(dst, centerX - x, centerY + y, x * 2 + 1, color);
-                if (y != 0) {
-                    pntr_draw_line_horizontal(dst, centerX - x, centerY - y, x * 2 + 1, color);
-                }
-                largestX = x;
-                break;
-            }
+
+    // Only the rows that land inside the clip are walked, below the center and then above
+    // it, so the cost follows what is painted rather than the radius. Each row reaches the
+    // furthest x whose x * x + y * y is within the radius squared, on both sides of the
+    // center, which is what keeps the fill symmetric and lets it reach the outline on the
+    // right. The center row is only painted once.
+    int64_t clipTop = (int64_t)dst->clip.y;
+    int64_t clipBottom = (int64_t)dst->clip.y + dst->clip.height - 1;
+    for (int half = 0; half < 2; half++) {
+        int64_t first = half == 0 ? clipTop - centerY : centerY - clipBottom;
+        int64_t last = half == 0 ? clipBottom - centerY : centerY - clipTop;
+        first = PNTR_MAX(first, (int64_t)half);
+        last = PNTR_MIN(last, (int64_t)radius);
+        for (int64_t y = first; y <= last; y++) {
+            int64_t x = _pntr_isqrt(r2 - y * y);
+            _pntr_draw_span(dst, (int64_t)centerX - x, (int64_t)centerX + x, half == 0 ? (int64_t)centerY + y : (int64_t)centerY - y, color);
         }
     }
 }
@@ -3585,7 +3924,7 @@ PNTR_API void pntr_draw_circle_thick(pntr_image* dst, int centerX, int centerY, 
     }
 
     if (radius < 0) {
-        radius = -radius;
+        radius = (radius == INT_MIN) ? INT_MAX : -radius;
     }
 
     // Check that the circle is in the bounds.
@@ -3598,6 +3937,22 @@ PNTR_API void pntr_draw_circle_thick(pntr_image* dst, int centerX, int centerY, 
 }
 
 /**
+ * Truncates a float toward zero, as a double.
+ *
+ * @details Every float past 2^24 is already a whole number, and casting one past the
+ * range of an int64_t is undefined, so only the smaller ones go through the cast.
+ *
+ * @internal
+ */
+static double _pntr_truncate_to_double(float value) {
+    if (value > -16777216.0f && value < 16777216.0f) {
+        return (double)(int64_t)value;
+    }
+
+    return (double)value;
+}
+
+/**
  * Plots the outline of an ellipse using the two-region midpoint algorithm, either with pixels, or with filled circles when thick.
  *
  * @internal
@@ -3607,20 +3962,24 @@ static void _pntr_draw_ellipse_points(pntr_image* dst, int centerX, int centerY,
     // its center, which the two region walk cannot trace: it only steps outwards and
     // downwards, so a shape one row tall never widens past the center, and one column
     // wide it widens past the edge. Those two lines are plotted directly instead.
-    if (radiusY == 0) {
-        for (int offsetX = 0; offsetX <= radiusX; offsetX++) {
-            _pntr_draw_thick_point(dst, centerX + offsetX, centerY, thickness, color);
-            if (offsetX != 0) {
-                _pntr_draw_thick_point(dst, centerX - offsetX, centerY, thickness, color);
-            }
-        }
-        return;
-    }
-    if (radiusX == 0) {
-        for (int offsetY = 0; offsetY <= radiusY; offsetY++) {
-            _pntr_draw_thick_point(dst, centerX, centerY + offsetY, thickness, color);
-            if (offsetY != 0) {
-                _pntr_draw_thick_point(dst, centerX, centerY - offsetY, thickness, color);
+    //
+    // Each side of the line is walked over only the offsets whose brush can reach the clip,
+    // so a radius near the end of the int range costs what lands on the image. Every point
+    // is the same color, so painting one side and then the other blends the same as
+    // painting them in turn.
+    if (radiusY == 0 || radiusX == 0) {
+        bool across = radiusY == 0;
+        int center = across ? centerX : centerY;
+        int64_t radius = across ? radiusX : radiusY;
+        int64_t reach = (thickness <= 1) ? 0 : (int64_t)thickness / 2 + 1;
+        int64_t low = (int64_t)(across ? dst->clip.x : dst->clip.y) - reach;
+        int64_t high = (int64_t)(across ? dst->clip.x + dst->clip.width : dst->clip.y + dst->clip.height) - 1 + reach;
+        for (int side = 1; side >= -1; side -= 2) {
+            int64_t first = PNTR_MAX(side > 0 ? low - center : center - high, (int64_t)(side > 0 ? 0 : 1));
+            int64_t last = PNTR_MIN(side > 0 ? high - center : center - low, radius);
+            for (int64_t offset = first; offset <= last; offset++) {
+                int point = (int)(center + side * offset);
+                _pntr_draw_thick_point(dst, across ? point : centerX, across ? centerY : point, thickness, color);
             }
         }
         return;
@@ -3628,13 +3987,14 @@ static void _pntr_draw_ellipse_points(pntr_image* dst, int centerX, int centerY,
 
     // The position is in ints, and the points are clamped to an int when added to the center,
     // rather than overflowing. The squared radii and the sums built from them grow with the
-    // radius cubed, so they are 64-bit everywhere, unlike long, which is 32-bit on Windows. Their
-    // product grows with the radius to the fourth, past even 64 bits, so it's a double.
-    int64_t rx2 = (int64_t)radiusX * radiusX;
-    int64_t ry2 = (int64_t)radiusY * radiusY;
+    // radius cubed, which passes even 64 bits at a radius of about two million, so they are
+    // doubles. Those hold every whole number up to 2^53, so they're exact for any radius
+    // under about 130000, and only round, rather than overflow, past that.
+    double rx2 = (double)radiusX * radiusX;
+    double ry2 = (double)radiusY * radiusY;
     int x = 0, y = radiusY;
-    int64_t dx = 0, dy = 2 * rx2 * y;
-    int64_t p = (int64_t)((float)ry2 - (float)(rx2 * radiusY) + 0.25f * (float)rx2);
+    double dx = 0, dy = 2 * rx2 * y;
+    double p = _pntr_truncate_to_double((float)ry2 - (float)(rx2 * radiusY) + 0.25f * (float)rx2);
 
     // Mirroring collapses on the axes, so the points that would repeat there are skipped
     // rather than painted again, which a semi-transparent color would blend twice.
@@ -3660,7 +4020,7 @@ static void _pntr_draw_ellipse_points(pntr_image* dst, int centerX, int centerY,
         }
     }
 
-    p = (int64_t)((float)ry2 * ((float)x + 0.5f) * ((float)x + 0.5f) + (float)rx2 * (float)(y - 1) * (float)(y - 1) - (float)((double)rx2 * (double)ry2));
+    p = _pntr_truncate_to_double((float)ry2 * ((float)x + 0.5f) * ((float)x + 0.5f) + (float)rx2 * (float)(y - 1) * (float)(y - 1) - (float)(rx2 * ry2));
     while (y >= 0) {
         _pntr_draw_thick_point(dst, _pntr_add_clamped(centerX, x), _pntr_add_clamped(centerY, y), thickness, color);
         if (x != 0) {
@@ -3693,9 +4053,11 @@ static void _pntr_draw_ellipse_span(pntr_image* dst, int centerX, int centerY, i
     // The row reaches both centerX - widest and centerX + widest, which is what keeps the
     // fill symmetric and lets it reach the outline on the right. On the center row both
     // halves are the same row, so it is only painted once.
-    pntr_draw_line_horizontal(dst, centerX - widest, centerY + row, widest * 2 + 1, color);
+    // Widened, so a center near the end of the int range or a radius over half of it can't
+    // overflow.
+    _pntr_draw_span(dst, (int64_t)centerX - widest, (int64_t)centerX + widest, (int64_t)centerY + row, color);
     if (row != 0) {
-        pntr_draw_line_horizontal(dst, centerX - widest, centerY - row, widest * 2 + 1, color);
+        _pntr_draw_span(dst, (int64_t)centerX - widest, (int64_t)centerX + widest, (int64_t)centerY - row, color);
     }
 }
 
@@ -3720,20 +4082,25 @@ static void _pntr_draw_ellipse_spans(pntr_image* dst, int centerX, int centerY, 
         return;
     }
     if (radiusX == 0) {
-        for (int row = 0; row <= radiusY; row++) {
-            _pntr_draw_ellipse_span(dst, centerX, centerY, row, 0, color);
+        // One pixel per row, which is a vertical line, clipped before it is walked so that a
+        // radius near the end of the int range can't overflow or take forever.
+        int64_t top = PNTR_MAX((int64_t)centerY - radiusY, (int64_t)dst->clip.y);
+        int64_t bottom = PNTR_MIN((int64_t)centerY + radiusY, (int64_t)dst->clip.y + dst->clip.height - 1);
+        if (top <= bottom) {
+            pntr_draw_line_vertical(dst, centerX, (int)top, (int)(bottom - top + 1), color);
         }
         return;
     }
 
     // The position is in ints. The squared radii and the sums built from them grow with the
-    // radius cubed, so they are 64-bit everywhere, unlike long, which is 32-bit on Windows. Their
-    // product grows with the radius to the fourth, past even 64 bits, so it's a double.
-    int64_t rx2 = (int64_t)radiusX * radiusX;
-    int64_t ry2 = (int64_t)radiusY * radiusY;
+    // radius cubed, which passes even 64 bits at a radius of about two million, so they are
+    // doubles. Those hold every whole number up to 2^53, so they're exact for any radius
+    // under about 130000, and only round, rather than overflow, past that.
+    double rx2 = (double)radiusX * radiusX;
+    double ry2 = (double)radiusY * radiusY;
     int x = 0, y = radiusY;
-    int64_t dx = 0, dy = 2 * rx2 * y;
-    int64_t p = (int64_t)((float)ry2 - (float)(rx2 * radiusY) + 0.25f * (float)rx2);
+    double dx = 0, dy = 2 * rx2 * y;
+    double p = _pntr_truncate_to_double((float)ry2 - (float)(rx2 * radiusY) + 0.25f * (float)rx2);
 
     // The row being measured, and how far out the outline has reached on it. The walk only
     // ever steps outwards and downwards, so the last point it visits on a row is also the
@@ -3758,7 +4125,7 @@ static void _pntr_draw_ellipse_spans(pntr_image* dst, int centerX, int centerY, 
         }
     }
 
-    p = (int64_t)((float)ry2 * ((float)x + 0.5f) * ((float)x + 0.5f) + (float)rx2 * (float)(y - 1) * (float)(y - 1) - (float)((double)rx2 * (double)ry2));
+    p = _pntr_truncate_to_double((float)ry2 * ((float)x + 0.5f) * ((float)x + 0.5f) + (float)rx2 * (float)(y - 1) * (float)(y - 1) - (float)(rx2 * ry2));
     while (y >= 0) {
         if (y != row) {
             _pntr_draw_ellipse_span(dst, centerX, centerY, row, widest, color);
@@ -3802,8 +4169,8 @@ PNTR_API void pntr_draw_ellipse(pntr_image* dst, int centerX, int centerY, int r
     if (dst == NULL || color.rgba.a == 0) {
         return;
     }
-    if (radiusX < 0) radiusX = -radiusX;
-    if (radiusY < 0) radiusY = -radiusY;
+    if (radiusX < 0) radiusX = (radiusX == INT_MIN) ? INT_MAX : -radiusX;
+    if (radiusY < 0) radiusY = (radiusY == INT_MIN) ? INT_MAX : -radiusY;
 
     _pntr_draw_ellipse_points(dst, centerX, centerY, radiusX, radiusY, 1, color);
 }
@@ -3827,8 +4194,8 @@ PNTR_API void pntr_draw_ellipse(pntr_image* dst, int centerX, int centerY, int r
  * @see pntr_draw_ellipse()
  */
 PNTR_API void pntr_draw_ellipse_fill(pntr_image* dst, int centerX, int centerY, int radiusX, int radiusY, pntr_color color) {
-    if (radiusX < 0) radiusX = -radiusX;
-    if (radiusY < 0) radiusY = -radiusY;
+    if (radiusX < 0) radiusX = (radiusX == INT_MIN) ? INT_MAX : -radiusX;
+    if (radiusY < 0) radiusY = (radiusY == INT_MIN) ? INT_MAX : -radiusY;
 
     // Widened, because a center near the end of the int range plus its radius overflows.
     if (dst == NULL || color.rgba.a == 0 || (int64_t)centerX + radiusX < dst->clip.x || (int64_t)centerX - radiusX > (int64_t)dst->clip.x + dst->clip.width || (int64_t)centerY + radiusY < dst->clip.y || (int64_t)centerY - radiusY > (int64_t)dst->clip.y + dst->clip.height) {
@@ -3861,8 +4228,8 @@ PNTR_API void pntr_draw_ellipse_thick(pntr_image* dst, int centerX, int centerY,
     if (dst == NULL || color.rgba.a == 0) {
         return;
     }
-    if (radiusX < 0) radiusX = -radiusX;
-    if (radiusY < 0) radiusY = -radiusY;
+    if (radiusX < 0) radiusX = (radiusX == INT_MIN) ? INT_MAX : -radiusX;
+    if (radiusY < 0) radiusY = (radiusY == INT_MIN) ? INT_MAX : -radiusY;
 
     _pntr_draw_ellipse_points(dst, centerX, centerY, radiusX, radiusY, thickness, color);
 }
@@ -4251,7 +4618,8 @@ static int _pntr_arc_segments(float radius, float startAngle, float endAngle, in
  * mirror symmetric across the X axis, and across the Y axis too for an even count.
  *
  * A `segments` of zero or less picks a count, capped at PNTR_MAX_ARC_SEGMENTS. A radius
- * of zero or less paints the center as a single point.
+ * of zero or less paints the center as a single point. A radius or angle that is infinite
+ * or not a number draws nothing.
  *
  * @param dst The image to draw the arc onto.
  * @param centerX The center of the arc's circle at the X coordinate.
@@ -4267,6 +4635,10 @@ static int _pntr_arc_segments(float radius, float startAngle, float endAngle, in
  * @see PNTR_MAX_ARC_SEGMENTS
  */
 PNTR_API void pntr_draw_arc(pntr_image* dst, int centerX, int centerY, float radius, float startAngle, float endAngle, int segments, pntr_color color) {
+    // Infinity or not a number has no point on a circle to draw.
+    if (!_pntr_is_finite(radius) || !_pntr_is_finite(startAngle) || !_pntr_is_finite(endAngle)) {
+        return;
+    }
     if (radius <= 0.0f) {
         pntr_draw_point(dst, centerX, centerY, color);
         return;
@@ -4326,7 +4698,8 @@ PNTR_API void pntr_draw_arc(pntr_image* dst, int centerX, int centerY, float rad
  * so a full `0` to `360` sweep closes.
  *
  * A `segments` of zero or less picks a count, capped at PNTR_MAX_ARC_SEGMENTS. A radius
- * of zero or less paints the center as a single point, ignoring the thickness.
+ * of zero or less paints the center as a single point, ignoring the thickness. A radius or
+ * angle that is infinite or not a number draws nothing.
  *
  * @param dst The image to draw the arc onto.
  * @param centerX The center of the arc's circle at the X coordinate.
@@ -4344,6 +4717,10 @@ PNTR_API void pntr_draw_arc(pntr_image* dst, int centerX, int centerY, float rad
  * @see PNTR_MAX_ARC_SEGMENTS
  */
 PNTR_API void pntr_draw_arc_thick(pntr_image* dst, int centerX, int centerY, float radius, float startAngle, float endAngle, int segments, int thickness, pntr_color color) {
+    // Infinity or not a number has no point on a circle to draw.
+    if (!_pntr_is_finite(radius) || !_pntr_is_finite(startAngle) || !_pntr_is_finite(endAngle)) {
+        return;
+    }
     if (radius <= 0.0f) {
         pntr_draw_point(dst, centerX, centerY, color);
         return;
@@ -4382,7 +4759,8 @@ PNTR_API void pntr_draw_arc_thick(pntr_image* dst, int centerX, int centerY, flo
  * straight-edged.
  *
  * A `segments` of zero or less picks a count, capped at PNTR_MAX_ARC_SEGMENTS. A radius
- * of zero or less paints the center as a single point.
+ * of zero or less paints the center as a single point. A radius or angle that is infinite
+ * or not a number draws nothing.
  *
  * @param dst The image to fill the wedge onto.
  * @param centerX The center of the arc's circle at the X coordinate.
@@ -4399,6 +4777,10 @@ PNTR_API void pntr_draw_arc_thick(pntr_image* dst, int centerX, int centerY, flo
  * @see PNTR_MAX_ARC_SEGMENTS
  */
 PNTR_API void pntr_draw_arc_fill(pntr_image* dst, int centerX, int centerY, float radius, float startAngle, float endAngle, int segments, pntr_color color) {
+    // Infinity or not a number has no point on a circle to draw.
+    if (!_pntr_is_finite(radius) || !_pntr_is_finite(startAngle) || !_pntr_is_finite(endAngle)) {
+        return;
+    }
     if (radius <= 0.0f) {
         pntr_draw_point(dst, centerX, centerY, color);
         return;
@@ -5339,15 +5721,25 @@ PNTR_API void pntr_draw_image_tint_rec(pntr_image* dst, pntr_image* src, pntr_re
         return;
     }
 
-    // Update the source coordinates based on the destination
+    // Update the source coordinates based on the destination. Widened, because a position
+    // near INT_MIN is further from the clip than an int can hold, and a source rectangle
+    // that the clip cuts away entirely has nothing left to draw.
     if (posX < dst->clip.x) {
-        srcRect.x -= posX - dst->clip.x;
-        srcRect.width += posX - dst->clip.x;
+        int64_t skipped = (int64_t)dst->clip.x - posX;
+        if (skipped >= srcRect.width) {
+            return;
+        }
+        srcRect.x += (int)skipped;
+        srcRect.width -= (int)skipped;
         posX = dst->clip.x;
     }
     if (posY < dst->clip.y) {
-        srcRect.y -= posY - dst->clip.y;
-        srcRect.height += posY - dst->clip.y;
+        int64_t skipped = (int64_t)dst->clip.y - posY;
+        if (skipped >= srcRect.height) {
+            return;
+        }
+        srcRect.y += (int)skipped;
+        srcRect.height -= (int)skipped;
         posY = dst->clip.y;
     }
 
@@ -5467,16 +5859,21 @@ PNTR_API pntr_image* pntr_image_from_pixelformat(const void* imageData, int widt
  * @param scaleY The scale of which to apply to the height of the image.
  * @param filter The filter to apply when resizing.
  *
- * @return The newly scaled image.
+ * @return The newly scaled image, or NULL on failure, with the reason retrievable through
+ * pntr_get_error(). A scale that is not above zero, or that is infinite or not a number,
+ * fails with PNTR_ERROR_INVALID_ARGS.
  *
  * @see pntr_image_resize()
  */
 PNTR_API pntr_image* pntr_image_scale(pntr_image* image, float scaleX, float scaleY, pntr_filter filter) {
-    if (image == NULL || scaleX <= 0.0f || scaleY <= 0.0f) {
+    // Written so that not a number fails the check, along with infinity.
+    if (image == NULL || !(scaleX > 0.0f) || !(scaleY > 0.0f) || !_pntr_is_finite(scaleX) || !_pntr_is_finite(scaleY)) {
         return (pntr_image*)pntr_set_error(PNTR_ERROR_INVALID_ARGS);
     }
 
-    return pntr_image_resize(image, (int)((float)image->width * scaleX), (int)((float)image->height * scaleY), filter);
+    // Clamped, so a scale too large for an int is handed on as one that pntr_image_resize()
+    // can refuse, rather than overflowing the cast.
+    return pntr_image_resize(image, _pntr_float_to_int_clamped((float)image->width * scaleX), _pntr_float_to_int_clamped((float)image->height * scaleY), filter);
 }
 
 /**
@@ -6253,7 +6650,8 @@ PNTR_API pntr_font* pntr_font_copy(pntr_font* font) {
  * @see pntr_unload_font()
  */
 PNTR_API pntr_font* pntr_font_scale(pntr_font* font, float scaleX, float scaleY, pntr_filter filter) {
-    if (font == NULL || scaleX <= 0.0f || scaleY <= 0.0f) {
+    // Written so that not a number fails the check, along with infinity.
+    if (font == NULL || !(scaleX > 0.0f) || !(scaleY > 0.0f) || !_pntr_is_finite(scaleX) || !_pntr_is_finite(scaleY)) {
         return (pntr_font*)pntr_set_error(PNTR_ERROR_INVALID_ARGS);
     }
 
@@ -6270,14 +6668,14 @@ PNTR_API pntr_font* pntr_font_scale(pntr_font* font, float scaleX, float scaleY,
 
     // Resize the rectangles.
     for (int i = 0; i < font->charactersLen; i++) {
-        output->srcRects[i].x = (int)((float)output->srcRects[i].x * scaleX);
-        output->srcRects[i].y = (int)((float)output->srcRects[i].y * scaleY);
-        output->srcRects[i].width = (int)((float)output->srcRects[i].width * scaleX);
-        output->srcRects[i].height = (int)((float)output->srcRects[i].height * scaleY);
-        output->glyphRects[i].x = (int)((float)output->glyphRects[i].x * scaleX);
-        output->glyphRects[i].y = (int)((float)output->glyphRects[i].y * scaleY);
-        output->glyphRects[i].width = (int)((float)output->glyphRects[i].width * scaleX);
-        output->glyphRects[i].height = (int)((float)output->glyphRects[i].height * scaleY);
+        output->srcRects[i].x = _pntr_float_to_int_clamped((float)output->srcRects[i].x * scaleX);
+        output->srcRects[i].y = _pntr_float_to_int_clamped((float)output->srcRects[i].y * scaleY);
+        output->srcRects[i].width = _pntr_float_to_int_clamped((float)output->srcRects[i].width * scaleX);
+        output->srcRects[i].height = _pntr_float_to_int_clamped((float)output->srcRects[i].height * scaleY);
+        output->glyphRects[i].x = _pntr_float_to_int_clamped((float)output->glyphRects[i].x * scaleX);
+        output->glyphRects[i].y = _pntr_float_to_int_clamped((float)output->glyphRects[i].y * scaleY);
+        output->glyphRects[i].width = _pntr_float_to_int_clamped((float)output->glyphRects[i].width * scaleX);
+        output->glyphRects[i].height = _pntr_float_to_int_clamped((float)output->glyphRects[i].height * scaleY);
     }
 
     return output;
@@ -6358,7 +6756,7 @@ PNTR_API void pntr_draw_text_len(pntr_image* dst, pntr_font* font, const char* t
             }
 
             x = posX;
-            y += lineHeight;
+            y = _pntr_add_clamped(y, lineHeight);
             continue;
         }
 
@@ -6382,10 +6780,11 @@ PNTR_API void pntr_draw_text_len(pntr_image* dst, pntr_font* font, const char* t
 
         // Draw the character, unless it's a space.
         if (codepoint != ' ')  {
-            pntr_draw_image_tint_rec(dst, font->atlas, font->srcRects[i], x + font->glyphRects[i].x, y + font->glyphRects[i].y, tint);
+            pntr_draw_image_tint_rec(dst, font->atlas, font->srcRects[i], _pntr_add_clamped(x, font->glyphRects[i].x), _pntr_add_clamped(y, font->glyphRects[i].y), tint);
         }
 
-        x += font->glyphRects[i].x + font->glyphRects[i].width;
+        // Clamped, so text that runs past the end of the int range can't overflow.
+        x = _pntr_add_clamped(_pntr_add_clamped(x, font->glyphRects[i].x), font->glyphRects[i].width);
     }
 }
 
@@ -6462,16 +6861,16 @@ PNTR_API void pntr_draw_text_aligned(pntr_image* dst, pntr_font* font, const cha
             pntr_vector size = pntr_measure_text_ex(font, lineStart, lineLen);
             int lineX;
             if (align == PNTR_TEXT_ALIGN_CENTER) {
-                lineX = posX - size.x / 2;
+                lineX = _pntr_add_clamped(posX, -(size.x / 2));
             }
             else {
-                lineX = posX - size.x;
+                lineX = _pntr_add_clamped(posX, -size.x);
             }
 
             pntr_draw_text_len(dst, font, lineStart, lineLen, lineX, currentY, tint);
         }
 
-        currentY += lineHeight;
+        currentY = _pntr_add_clamped(currentY, lineHeight);
         lineStart = (lineEnd != NULL) ? lineEnd + 1 : NULL;
     }
 }
@@ -6571,7 +6970,7 @@ PNTR_API void pntr_draw_text_wrapped(pntr_image* dst, pntr_font* font, const cha
             pntr_draw_text_len(dst, font, lineStart, lineLength, posX, currentY, tint);
         }
 
-        currentY += lineHeight;
+        currentY = _pntr_add_clamped(currentY, lineHeight);
         lineStart = nextLine;
     }
 }
@@ -8096,6 +8495,8 @@ PNTR_API void pntr_draw_image_scaled(pntr_image* dst, pntr_image* src, int posX,
  * _pntr_rotation_pivot_offset(), which is what keeps pntr_draw_image_rotozoom() from
  * jumping as its rotation passes through zero.
  *
+ * A scale that is not above zero, or that is infinite or not a number, draws nothing.
+ *
  * @param dst Pointer to the destination image where the output will be stored.
  * @param src Pointer to the source image that will be drawn onto the destination image.
  * @param srcRect The portion of the source image to draw. When the width or height are less than or equal to 0, nothing is drawn. This is unlike pntr_draw_image_rec() and the rotated draws, which read that as the full image dimension.
@@ -8113,7 +8514,8 @@ PNTR_API void pntr_draw_image_scaled(pntr_image* dst, pntr_image* src, int posX,
  * @see pntr_draw_image_rotozoom()
  */
 PNTR_API void pntr_draw_image_scaled_rec(pntr_image* dst, pntr_image* src, pntr_rectangle srcRect, int posX, int posY, float scaleX, float scaleY, float offsetX, float offsetY, pntr_filter filter, pntr_color tint) {
-    if (dst == NULL || src == NULL || scaleX <= 0.0f || scaleY <= 0.0f) {
+    // Written so that not a number fails the check, along with infinity.
+    if (dst == NULL || src == NULL || !(scaleX > 0.0f) || !(scaleY > 0.0f) || !_pntr_is_finite(scaleX) || !_pntr_is_finite(scaleY)) {
         return;
     }
 
@@ -8121,8 +8523,10 @@ PNTR_API void pntr_draw_image_scaled_rec(pntr_image* dst, pntr_image* src, pntr_
         return;
     }
 
-    int newWidth = (int)((float)srcRect.width * scaleX);
-    int newHeight = (int)((float)srcRect.height * scaleY);
+    // Clamped, so a scale too large for an int draws the part of it that's on the image
+    // rather than overflowing the cast.
+    int newWidth = _pntr_float_to_int_clamped((float)srcRect.width * scaleX);
+    int newHeight = _pntr_float_to_int_clamped((float)srcRect.height * scaleY);
 
     // A scale small enough to truncate away the whole image leaves nothing to draw, and
     // the nearest neighbor ratios below would divide by zero.
@@ -8134,8 +8538,18 @@ PNTR_API void pntr_draw_image_scaled_rec(pntr_image* dst, pntr_image* src, pntr_
     // the same way as one to the right of it. This is the rounding
     // _pntr_rotation_pivot_offset() uses, and the two agreeing is what makes
     // pntr_draw_image_rotozoom() continuous as its rotation passes through zero.
-    int offsetXRatio = (int)PNTR_FLOORF(offsetX / (float)srcRect.width * (float)newWidth);
-    int offsetYRatio = (int)PNTR_FLOORF(offsetY / (float)srcRect.height * (float)newHeight);
+    int offsetXRatio = _pntr_floor_to_int_clamped(offsetX / (float)srcRect.width * (float)newWidth);
+    int offsetYRatio = _pntr_floor_to_int_clamped(offsetY / (float)srcRect.height * (float)newHeight);
+
+    // The rows and columns that land inside the clip, found once rather than at every
+    // pixel, so a huge scale only costs what it paints. Widened, so a position near the end
+    // of the int range can't overflow.
+    int64_t left = (int64_t)posX - offsetXRatio;
+    int64_t top = (int64_t)posY - offsetYRatio;
+    int xStart = (int)PNTR_MAX((int64_t)0, PNTR_MIN((int64_t)newWidth, (int64_t)dst->clip.x - left));
+    int xEnd = (int)PNTR_MAX((int64_t)0, PNTR_MIN((int64_t)newWidth, (int64_t)dst->clip.x + dst->clip.width - left));
+    int yStart = (int)PNTR_MAX((int64_t)0, PNTR_MIN((int64_t)newHeight, (int64_t)dst->clip.y - top));
+    int yEnd = (int)PNTR_MAX((int64_t)0, PNTR_MIN((int64_t)newHeight, (int64_t)dst->clip.y + dst->clip.height - top));
 
     switch (filter) {
         case PNTR_FILTER_BILINEAR: {
@@ -8143,49 +8557,42 @@ PNTR_API void pntr_draw_image_scaled_rec(pntr_image* dst, pntr_image* src, pntr_
             uint64_t xStep = ((uint64_t)srcRect.width << 16) / (uint64_t)newWidth;
             uint64_t yStep = ((uint64_t)srcRect.height << 16) / (uint64_t)newHeight;
 
-            for (int y = 0; y < newHeight; y++) {
-                int yPosition = posY + y - offsetYRatio;
-                if (yPosition < dst->clip.y || yPosition >= dst->clip.y + dst->clip.height) {
-                    continue;
-                }
+            for (int y = yStart; y < yEnd; y++) {
+                int yPosition = (int)(top + y);
                 pntr_color* nextRow;
                 uint32_t yFraction;
                 pntr_color* row = _pntr_bilinear_rows(src, srcRect, (uint64_t)y * yStep, &nextRow, &yFraction);
-                for (int x = 0; x < newWidth; x++) {
-                    int xPosition = posX + x - offsetXRatio;
-                    if (xPosition < dst->clip.x || xPosition >= dst->clip.x + dst->clip.width) {
-                        continue;
-                    }
+                for (int x = xStart; x < xEnd; x++) {
                     pntr_color pixel = _pntr_bilinear_sample(row, nextRow, srcRect.width, (uint64_t)x * xStep, yFraction);
                     if (tint.value != PNTR_WHITE_VALUE) {
                         pixel = pntr_color_tint(pixel, tint);
                     }
-                    pntr_draw_point_unsafe(dst, xPosition, yPosition, pixel);
+                    pntr_draw_point_unsafe(dst, (int)(left + x), yPosition, pixel);
                 }
             }
         }
         break;
         case PNTR_FILTER_NEARESTNEIGHBOR:
         default: {
-            int xRatio = (srcRect.width << 16) / newWidth + 1;
-            int yRatio = (srcRect.height << 16) / newHeight + 1;
+            // 16.16 fixed point in 64 bits, so a source 32768 pixels or wider doesn't
+            // overflow, the same as pntr_image_resize().
+            int64_t xRatio = ((int64_t)srcRect.width << 16) / newWidth + 1;
+            int64_t yRatio = ((int64_t)srcRect.height << 16) / newHeight + 1;
 
-            // The columns that land inside the clip, found once rather than at every pixel.
-            // Widened, so a position near the end of the int range can't overflow.
-            int64_t left = (int64_t)posX - offsetXRatio;
-            int xStart = (int)PNTR_MAX((int64_t)0, PNTR_MIN((int64_t)newWidth, (int64_t)dst->clip.x - left));
-            int xEnd = (int)PNTR_MAX((int64_t)0, PNTR_MIN((int64_t)newWidth, (int64_t)dst->clip.x + dst->clip.width - left));
+            // The + 1 on the ratio can step past the last pixel of the source on a large
+            // upscale, which read past the end of the row. The columns from the first one
+            // that would are found once, and read the last pixel instead.
+            int lastColumn = srcRect.width - 1;
+            int xSplit = (int)PNTR_MIN((int64_t)xEnd, (((int64_t)srcRect.width << 16) + xRatio - 1) / xRatio);
 
-            for (int y = 0; y < newHeight; y++) {
-                int yPosition = posY + y - offsetYRatio;
-                if (yPosition < dst->clip.y || yPosition >= dst->clip.y + dst->clip.height) {
-                    continue;
-                }
-                int y2 = (y * yRatio) >> 16;
+            for (int y = yStart; y < yEnd; y++) {
+                int y2 = (int)PNTR_MIN((y * yRatio) >> 16, (int64_t)srcRect.height - 1);
                 pntr_color* srcRow = &PNTR_PIXEL(src, srcRect.x, srcRect.y + y2);
-                pntr_color* dstRow = &PNTR_PIXEL(dst, 0, yPosition);
+                pntr_color* dstRow = &PNTR_PIXEL(dst, 0, (int)(top + y));
+                int64_t sample = (int64_t)xStart * xRatio;
                 for (int x = xStart; x < xEnd; x++) {
-                    pntr_color pixel = srcRow[(x * xRatio) >> 16];
+                    pntr_color pixel = srcRow[(x < xSplit) ? (int)(sample >> 16) : lastColumn];
+                    sample += xRatio;
                     if (tint.value != PNTR_WHITE_VALUE) {
                         pixel = pntr_color_tint(pixel, tint);
                     }
@@ -8308,8 +8715,10 @@ static void _pntr_rotation_pivot_offset(int srcWidth, int srcHeight, int bboxWid
     // slack. Without it a sine that is a few millionths below zero rather than at it drops
     // the offset by a whole pixel, which is half of the two pixel step that a near exact
     // quarter turn used to leave behind.
-    *offsetX = (int)PNTR_FLOORF((float)(bboxWidth / 2) + pivotX * cosTheta - pivotY * sinTheta + PNTR_ROTATION_EPSILON);
-    *offsetY = (int)PNTR_FLOORF((float)(bboxHeight / 2) + pivotX * sinTheta + pivotY * cosTheta + PNTR_ROTATION_EPSILON);
+    // Clamped, so a pivot far outside the source, or one that is not a number, can't
+    // overflow the cast.
+    *offsetX = _pntr_floor_to_int_clamped((float)(bboxWidth / 2) + pivotX * cosTheta - pivotY * sinTheta + PNTR_ROTATION_EPSILON);
+    *offsetY = _pntr_floor_to_int_clamped((float)(bboxHeight / 2) + pivotX * sinTheta + pivotY * cosTheta + PNTR_ROTATION_EPSILON);
 }
 
 /**
@@ -8355,13 +8764,15 @@ static void _pntr_draw_image_quarter_turn(pntr_image* dst, pntr_image* src, pntr
         1.0f, 1.0f, offsetX, offsetY,
         &offsetXRatio, &offsetYRatio);
 
-    dstRect.x -= offsetXRatio;
-    dstRect.y -= offsetYRatio;
-
-    // Exit if it's not even on the screen.
-    if (dstRect.x + dstRect.width < dst->clip.x || dstRect.y + dstRect.height < dst->clip.y || dstRect.x >= dst->clip.x + dst->clip.width || dstRect.y >= dst->clip.y + dst->clip.height) {
+    // Exit if it's not even on the screen. Widened, so a position near the end of the int
+    // range can't overflow. Anything that passes is on the image, so it fits an int again.
+    int64_t left = (int64_t)posX - offsetXRatio;
+    int64_t top = (int64_t)posY - offsetYRatio;
+    if (left + dstRect.width < dst->clip.x || top + dstRect.height < dst->clip.y || left >= (int64_t)dst->clip.x + dst->clip.width || top >= (int64_t)dst->clip.y + dst->clip.height) {
         return;
     }
+    dstRect.x = (int)left;
+    dstRect.y = (int)top;
 
     // Draw the source portion on the destination.
     for (int y = 0; y < srcRect.height; y++) {
@@ -8399,7 +8810,7 @@ static void _pntr_draw_image_quarter_turn(pntr_image* dst, pntr_image* src, pntr
  * @param srcRect The portion of the source image to draw. When the width or height are less than or equal to 0, the full image width or height are used.
  * @param posX Where to place the origin of the image, at the X coordinate.
  * @param posY Where to place the origin of the image, at the Y coordinate.
- * @param rotation The rotation to apply to the image, in degrees, turning clockwise on screen. Negative values turn counterclockwise.
+ * @param rotation The rotation to apply to the image, in degrees, turning clockwise on screen. Negative values turn counterclockwise. Infinity or not a number draws nothing, as does a scale of either.
  * @param scaleX The scale of which to apply to the width of the image.
  * @param scaleY The scale of which to apply to the height of the image.
  * @param originX The X pivot of the rotation and scaling, in unrotated and unscaled source pixels, relative from the source rectangle. The source pixel there lands on posX.
@@ -8422,7 +8833,8 @@ PNTR_API void pntr_draw_image_rotozoom(pntr_image* dst, pntr_image* src, pntr_re
         return;
     }
 
-    if (scaleX == 0 || scaleY == 0) {
+    // Infinity or not a number has no size or angle to draw at.
+    if (scaleX == 0 || scaleY == 0 || !_pntr_is_finite(scaleX) || !_pntr_is_finite(scaleY) || !_pntr_is_finite(rotation)) {
         return;
     }
 
@@ -8455,16 +8867,24 @@ PNTR_API void pntr_draw_image_rotozoom(pntr_image* dst, pntr_image* src, pntr_re
     float scaledWidth = (float)srcRect.width * scaleX;
     float scaledHeight = (float)srcRect.height * scaleY;
 
-    int newWidth = (int)PNTR_CEILF(PNTR_FABSF(scaledWidth * cosTheta) + PNTR_FABSF(scaledHeight * sinTheta));
-    int newHeight = (int)PNTR_CEILF(PNTR_FABSF(scaledWidth * sinTheta) + PNTR_FABSF(scaledHeight * cosTheta));
+    // Clamped, so a scale too large for an int can't overflow the cast.
+    int newWidth = _pntr_ceil_to_int_clamped(PNTR_FABSF(scaledWidth * cosTheta) + PNTR_FABSF(scaledHeight * sinTheta));
+    int newHeight = _pntr_ceil_to_int_clamped(PNTR_FABSF(scaledWidth * sinTheta) + PNTR_FABSF(scaledHeight * cosTheta));
 
     int offsetXRatio, offsetYRatio;
     _pntr_rotation_pivot_offset(srcRect.width, srcRect.height, newWidth, newHeight,
         cosTheta, sinTheta, scaleX, scaleY, originX, originY,
         &offsetXRatio, &offsetYRatio);
 
-    if (posX - offsetXRatio + newWidth < dst->clip.x || posX - offsetXRatio >= dst->clip.x + dst->clip.width ||
-        posY - offsetYRatio + newHeight < dst->clip.y || posY - offsetYRatio >= dst->clip.y + dst->clip.height) {
+    // The rows and columns of the bounding box that land inside the clip. Widened, so a
+    // position near the end of the int range can't overflow.
+    int64_t left = (int64_t)posX - offsetXRatio;
+    int64_t top = (int64_t)posY - offsetYRatio;
+    int xStart = (int)PNTR_MAX((int64_t)0, PNTR_MIN((int64_t)newWidth, (int64_t)dst->clip.x - left));
+    int xEnd = (int)PNTR_MAX((int64_t)0, PNTR_MIN((int64_t)newWidth, (int64_t)dst->clip.x + dst->clip.width - left));
+    int yStart = (int)PNTR_MAX((int64_t)0, PNTR_MIN((int64_t)newHeight, (int64_t)dst->clip.y - top));
+    int yEnd = (int)PNTR_MAX((int64_t)0, PNTR_MIN((int64_t)newHeight, (int64_t)dst->clip.y + dst->clip.height - top));
+    if (xStart >= xEnd || yStart >= yEnd) {
         return;
     }
 
@@ -8474,17 +8894,11 @@ PNTR_API void pntr_draw_image_rotozoom(pntr_image* dst, pntr_image* src, pntr_re
     int srcXint, srcYint;
     pntr_color srcColor;
 
-    for (int y = 0; y < newHeight; y++) {
-        int destY = posY + y - offsetYRatio;
-        if (destY < dst->clip.y || destY >= dst->clip.y + dst->clip.height) {
-            continue;
-        }
+    for (int y = yStart; y < yEnd; y++) {
+        int destY = (int)(top + y);
 
-        for (int x = 0; x < newWidth; x++) {
-            int destX = posX + x - offsetXRatio;
-            if (destX < dst->clip.x || destX >= dst->clip.x + dst->clip.width) {
-                continue;
-            }
+        for (int x = xStart; x < xEnd; x++) {
+            int destX = (int)(left + x);
 
             // Back onto the source through the inverse of the clockwise rotation.
             float rotX = (float)(x - newWidth / 2) * cosTheta + (float)(y - newHeight / 2) * sinTheta + centerX;
@@ -8536,7 +8950,8 @@ PNTR_API void pntr_draw_image_rotozoom(pntr_image* dst, pntr_image* src, pntr_re
  * @param image The image to rotate.
  * @param degrees The desired amount to rotate the image in degrees, turning clockwise on
  * screen, the same as pntr_draw_image_rotated() and the arcs. Negative values turn
- * counterclockwise. Any value is accepted and normalized into 0 to 360.
+ * counterclockwise. Any finite value is accepted and normalized into 0 to 360. Infinity
+ * and not a number fail with PNTR_ERROR_INVALID_ARGS.
  * @param filter Filter to be applied during the rotation. PNTR_FILTER_BILINEAR and
  * PNTR_FILTER_NEARESTNEIGHBOR are supported. The quarter turns map whole pixels onto
  * whole pixels, so the filter makes no difference to them.
@@ -8549,7 +8964,8 @@ PNTR_API void pntr_draw_image_rotozoom(pntr_image* dst, pntr_image* src, pntr_re
  * @see pntr_unload_image()
  */
 PNTR_API pntr_image* pntr_image_rotate(pntr_image* image, float degrees, pntr_filter filter) {
-    if (image == NULL) {
+    // Infinity or not a number has no angle to turn to.
+    if (image == NULL || !_pntr_is_finite(degrees)) {
         return (pntr_image*)pntr_set_error(PNTR_ERROR_INVALID_ARGS);
     }
 
@@ -8586,8 +9002,8 @@ PNTR_API pntr_image* pntr_image_rotate(pntr_image* image, float degrees, pntr_fi
     float cosTheta = PNTR_COSF(radians);
     float sinTheta = PNTR_SINF(radians);
 
-    int newWidth = (int)PNTR_CEILF(PNTR_FABSF((float)image->width * cosTheta) + PNTR_FABSF((float)image->height * sinTheta));
-    int newHeight = (int)PNTR_CEILF(PNTR_FABSF((float)image->width * sinTheta) + PNTR_FABSF((float)image->height * cosTheta));
+    int newWidth = _pntr_ceil_to_int_clamped(PNTR_FABSF((float)image->width * cosTheta) + PNTR_FABSF((float)image->height * sinTheta));
+    int newHeight = _pntr_ceil_to_int_clamped(PNTR_FABSF((float)image->width * sinTheta) + PNTR_FABSF((float)image->height * cosTheta));
 
     pntr_image* rotatedImage = pntr_gen_image_color(newWidth, newHeight, PNTR_BLANK);
     if (rotatedImage == NULL) {
@@ -8637,7 +9053,7 @@ PNTR_API pntr_color pntr_color_bilinear_interpolate(pntr_color color00, pntr_col
  * @param src Pointer to the source image that will be drawn onto the destination image.
  * @param posX Where to place the offset of the rotated image, at the X coordinate.
  * @param posY Where to place the offset of the rotated image, at the Y coordinate.
- * @param degrees The degrees of rotation, turning clockwise on screen. Negative values turn counterclockwise.
+ * @param degrees The degrees of rotation, turning clockwise on screen. Negative values turn counterclockwise. Infinity or not a number draws nothing.
  * @param offsetX The X pivot of the rotation, in unrotated source pixels. The source pixel there lands on posX.
  * @param offsetY The Y pivot of the rotation, in unrotated source pixels. The source pixel there lands on posY.
  * @param filter Filter to be applied during the rotation. PNTR_FILTER_BILINEAR and PNTR_FILTER_NEARESTNEIGHBOR are supported.
@@ -8672,7 +9088,7 @@ PNTR_API void pntr_draw_image_rotated(pntr_image* dst, pntr_image* src, int posX
  * @param srcRect The portion of the source image to draw. When the width or height are less than or equal to 0, the full image width or height are used.
  * @param posX Where to place the offset of the rotated image, at the X coordinate.
  * @param posY Where to place the offset of the rotated image, at the Y coordinate.
- * @param degrees The degrees of rotation, turning clockwise on screen. Negative values turn counterclockwise.
+ * @param degrees The degrees of rotation, turning clockwise on screen. Negative values turn counterclockwise. Infinity or not a number draws nothing.
  * @param offsetX The X pivot of the rotation, in unrotated source pixels, relative from the source rectangle. The source pixel there lands on posX.
  * @param offsetY The Y pivot of the rotation, in unrotated source pixels, relative from the source rectangle. The source pixel there lands on posY.
  * @param filter Filter to be applied during the rotation. PNTR_FILTER_BILINEAR and PNTR_FILTER_NEARESTNEIGHBOR are supported.
@@ -8680,7 +9096,8 @@ PNTR_API void pntr_draw_image_rotated(pntr_image* dst, pntr_image* src, int posX
  * @see pntr_draw_image_rotated()
  */
 PNTR_API void pntr_draw_image_rotated_rec(pntr_image* dst, pntr_image* src, pntr_rectangle srcRect, int posX, int posY, float degrees, float offsetX, float offsetY, pntr_filter filter) {
-    if (dst == NULL || src == NULL) {
+    // Infinity or not a number has no angle to draw at.
+    if (dst == NULL || src == NULL || !_pntr_is_finite(degrees)) {
         return;
     }
 
@@ -8704,7 +9121,7 @@ PNTR_API void pntr_draw_image_rotated_rec(pntr_image* dst, pntr_image* src, pntr
             1.0f, 0.0f, 1.0f, 1.0f, offsetX, offsetY,
             &offsetXRatio, &offsetYRatio);
 
-        pntr_draw_image_rec(dst, src, srcRect, posX - offsetXRatio, posY - offsetYRatio);
+        pntr_draw_image_rec(dst, src, srcRect, _pntr_add_clamped(posX, -offsetXRatio), _pntr_add_clamped(posY, -offsetYRatio));
         return;
     }
 
@@ -8718,15 +9135,22 @@ PNTR_API void pntr_draw_image_rotated_rec(pntr_image* dst, pntr_image* src, pntr
     float cosTheta = PNTR_COSF(radians);
     float sinTheta = PNTR_SINF(radians);
 
-    int newWidth = (int)PNTR_CEILF(PNTR_FABSF((float)srcRect.width * cosTheta) + PNTR_FABSF((float)srcRect.height * sinTheta));
-    int newHeight = (int)PNTR_CEILF(PNTR_FABSF((float)srcRect.width * sinTheta) + PNTR_FABSF((float)srcRect.height * cosTheta));
+    int newWidth = _pntr_ceil_to_int_clamped(PNTR_FABSF((float)srcRect.width * cosTheta) + PNTR_FABSF((float)srcRect.height * sinTheta));
+    int newHeight = _pntr_ceil_to_int_clamped(PNTR_FABSF((float)srcRect.width * sinTheta) + PNTR_FABSF((float)srcRect.height * cosTheta));
 
     _pntr_rotation_pivot_offset(srcRect.width, srcRect.height, newWidth, newHeight,
         cosTheta, sinTheta, 1.0f, 1.0f, offsetX, offsetY,
         &offsetXRatio, &offsetYRatio);
 
-    // Make sure we're actually drawing on the screen.
-    if (posX - offsetXRatio + newWidth < dst->clip.x || posX - offsetXRatio >= dst->clip.x + dst->clip.width || posY - offsetYRatio + newHeight < dst->clip.y || posY - offsetYRatio >= dst->clip.y + dst->clip.height) {
+    // The rows and columns of the bounding box that land inside the clip. Widened, so a
+    // position near the end of the int range can't overflow.
+    int64_t left = (int64_t)posX - offsetXRatio;
+    int64_t top = (int64_t)posY - offsetYRatio;
+    int xStart = (int)PNTR_MAX((int64_t)0, PNTR_MIN((int64_t)newWidth, (int64_t)dst->clip.x - left));
+    int xEnd = (int)PNTR_MAX((int64_t)0, PNTR_MIN((int64_t)newWidth, (int64_t)dst->clip.x + dst->clip.width - left));
+    int yStart = (int)PNTR_MAX((int64_t)0, PNTR_MIN((int64_t)newHeight, (int64_t)dst->clip.y - top));
+    int yEnd = (int)PNTR_MAX((int64_t)0, PNTR_MIN((int64_t)newHeight, (int64_t)dst->clip.y + dst->clip.height - top));
+    if (xStart >= xEnd || yStart >= yEnd) {
         return;
     }
 
@@ -8735,19 +9159,11 @@ PNTR_API void pntr_draw_image_rotated_rec(pntr_image* dst, pntr_image* src, pntr
     int srcXint, srcYint;
     float srcX, srcY;
 
-    for (int y = 0; y < newHeight; y++) {
-        // Only draw onto the screen.
-        int destY = posY + y - offsetYRatio;
-        if (destY < dst->clip.y || destY >= dst->clip.y + dst->clip.height) {
-            continue;
-        }
+    for (int y = yStart; y < yEnd; y++) {
+        int destY = (int)(top + y);
 
-        for (int x = 0; x < newWidth; x++) {
-            // Make sure we're actually drawing onto the screen.
-            int destX = posX + x - offsetXRatio;
-            if (destX < dst->clip.x || destX >= dst->clip.x + dst->clip.width ) {
-                continue;
-            }
+        for (int x = xStart; x < xEnd; x++) {
+            int destX = (int)(left + x);
 
             // Back onto the source through the inverse of the clockwise rotation.
             srcX = (float)(x - newWidth / 2) * cosTheta + (float)(y - newHeight / 2) * sinTheta + centerX;
