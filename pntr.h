@@ -2556,12 +2556,113 @@ static void _pntr_draw_thick_point(pntr_image* dst, int x, int y, int thickness,
 }
 
 /**
- * Shared Bresenham line stepping used by both the thin and thick line functions.
+ * A thin line as _pntr_draw_line_core() steps it, ready for _pntr_line_steps_cover() to
+ * ask whether it paints a pixel.
  *
  * @internal
  */
-static void _pntr_draw_line_core(pntr_image *dst, int startPosX, int startPosY, int endPosX, int endPosY, int thickness, pntr_color color) {
+typedef struct _pntr_line_steps {
+    int64_t minX, maxX, minY, maxY;
+    int64_t startU, startV, major, minor;
+    bool reversedXY;
+    bool backwardsV;
+} _pntr_line_steps;
+
+/**
+ * Prepares the thin line between the given endpoints for _pntr_line_steps_cover().
+ *
+ * @internal
+ */
+static _pntr_line_steps _pntr_line_steps_of(pntr_vector start, pntr_vector end) {
+    _pntr_line_steps line;
+    line.minX = (start.x < end.x) ? start.x : end.x;
+    line.maxX = (start.x < end.x) ? end.x : start.x;
+    line.minY = (start.y < end.y) ? start.y : end.y;
+    line.maxY = (start.y < end.y) ? end.y : start.y;
+    line.reversedXY = (line.maxY - line.minY) < (line.maxX - line.minX);
+
+    // U is the major axis, and the walk always runs towards a larger U.
+    int64_t startU = line.reversedXY ? start.x : start.y;
+    int64_t endU = line.reversedXY ? end.x : end.y;
+    int64_t startV = line.reversedXY ? start.y : start.x;
+    int64_t endV = line.reversedXY ? end.y : end.x;
+    if (endU < startU) {
+        int64_t swap = startU; startU = endU; endU = swap;
+        swap = startV; startV = endV; endV = swap;
+    }
+
+    line.startU = startU;
+    line.startV = startV;
+    line.major = endU - startU;
+    line.minor = (endV < startV) ? startV - endV : endV - startV;
+    line.backwardsV = endV < startV;
+    return line;
+}
+
+/**
+ * Whether the given thin line paints the given pixel.
+ *
+ * @details Solved rather than walked: after `k` steps along its major axis, the line has
+ * moved `floor((2 * minor * k + major) / (2 * major))` pixels along its minor one, which
+ * is the same closed form that _pntr_draw_line_core() uses to start a clipped walk. It is
+ * checked by multiplying rather than dividing, since this runs for every pixel of a line
+ * that avoids another.
+ *
+ * @internal
+ */
+static bool _pntr_line_steps_cover(const _pntr_line_steps* line, int x, int y) {
+    if (x < line->minX || x > line->maxX || y < line->minY || y > line->maxY) {
+        return false;
+    }
+
+    int64_t u = line->reversedXY ? x : y;
+    int64_t v = line->reversedXY ? y : x;
+    int64_t moved = line->backwardsV ? line->startV - v : v - line->startV;
+    if (line->major == 0) {
+        return moved == 0;
+    }
+
+    int64_t scaled = 2 * line->minor * (u - line->startU) + line->major;
+    return 2 * line->major * moved <= scaled && scaled < 2 * line->major * (moved + 1);
+}
+
+/**
+ * Shared Bresenham line stepping used by both the thin and thick line functions.
+ *
+ * @details A thin line leaves out every pixel that one of the `avoidLines` lines in
+ * `avoid` paints, given as pairs of endpoints, up to two of them. That is how a chain of
+ * thin lines paints the pixels it shares at a corner once, rather than once for every line
+ * through them. A thick line ignores it, and so does an opaque color, since painting a
+ * pixel with it again changes nothing.
+ *
+ * @internal
+ */
+static void _pntr_draw_line_core(pntr_image *dst, int startPosX, int startPosY, int endPosX, int endPosY, int thickness, const pntr_vector* avoid, int avoidLines, pntr_color color) {
     if (dst == NULL || color.rgba.a == 0) {
+        return;
+    }
+
+    if (thickness > 1 || avoid == NULL || color.rgba.a == 255 || avoidLines < 0) {
+        avoidLines = 0;
+    }
+    if (avoidLines > 2) {
+        avoidLines = 2;
+    }
+
+    _pntr_line_steps avoidSteps[2];
+    for (int i = 0; i < avoidLines; i++) {
+        avoidSteps[i] = _pntr_line_steps_of(avoid[i * 2], avoid[i * 2 + 1]);
+    }
+
+    // A line whose endpoints are the same pixel paints that one pixel, unless another
+    // line already does.
+    if (avoidLines > 0 && startPosX == endPosX && startPosY == endPosY) {
+        for (int i = 0; i < avoidLines; i++) {
+            if (_pntr_line_steps_cover(&avoidSteps[i], startPosX, startPosY)) {
+                return;
+            }
+        }
+        pntr_draw_point(dst, startPosX, startPosY, color);
         return;
     }
 
@@ -2573,7 +2674,7 @@ static void _pntr_draw_line_core(pntr_image *dst, int startPosX, int startPosY, 
     // Drawing a straight line is fast. Both endpoints are painted, so the length is one
     // more than the distance between them, which also makes a line whose endpoints are
     // the same pixel paint that pixel.
-    if (startPosX == endPosX) {
+    if (startPosX == endPosX && avoidLines == 0) {
         if (thickness <= 1) {
             pntr_draw_line_vertical(dst, startPosX, (startPosY > endPosY) ? endPosY : startPosY, absChangeInY + 1, color);
         }
@@ -2583,7 +2684,7 @@ static void _pntr_draw_line_core(pntr_image *dst, int startPosX, int startPosY, 
         return;
     }
 
-    if (startPosY == endPosY) {
+    if (startPosY == endPosY && avoidLines == 0) {
         if (thickness <= 1) {
             pntr_draw_line_horizontal(dst, (startPosX > endPosX) ? endPosX : startPosX, startPosY, absChangeInX + 1, color);
         }
@@ -2702,6 +2803,27 @@ static void _pntr_draw_line_core(pntr_image *dst, int startPosX, int startPosY, 
     startU = (int)((int64_t)startU + firstStep);
     endU = (int)((int64_t)startU + lastStep - firstStep);
 
+    if (avoidLines > 0) {
+        for (int u = startU, v = startV; u <= endU; u++) {
+            if (u > startU) {
+                if (P >= 0) {
+                    v += stepV;
+                    P += B;
+                }
+                else {
+                    P += A;
+                }
+            }
+
+            int x = reversedXY ? u : v;
+            int y = reversedXY ? v : u;
+            if (!_pntr_line_steps_cover(&avoidSteps[0], x, y) && (avoidLines < 2 || !_pntr_line_steps_cover(&avoidSteps[1], x, y))) {
+                pntr_draw_point(dst, x, y, color);
+            }
+        }
+        return;
+    }
+
     if (reversedXY) {
         _pntr_draw_thick_point(dst, startU, startV, thickness, color);
     }
@@ -2728,6 +2850,78 @@ static void _pntr_draw_line_core(pntr_image *dst, int startPosX, int startPosY, 
 }
 
 /**
+ * Draws a chain of thin lines through the given points, painting every pixel of it once.
+ *
+ * @details Each line leaves out the pixels of the line before it, which covers the corner
+ * they share and any pixels they share beside it where the corner is sharp. A closed chain
+ * also joins the last point back to the first, and that line leaves out the pixels of the
+ * first line as well. Lines whose endpoints are the same pixel are passed over, and a chain
+ * of fewer than three distinct corners draws the single line between them, since the way
+ * back would only retrace it.
+ *
+ * Pixels shared by two lines that do not meet at a corner, where the chain crosses or
+ * runs back over itself, are still painted once by each of them.
+ *
+ * @internal
+ */
+static void _pntr_draw_thin_path(pntr_image* dst, const pntr_vector* points, int numPoints, bool closed, pntr_color color) {
+    if (dst == NULL || color.rgba.a == 0 || points == NULL || numPoints <= 0) {
+        return;
+    }
+
+    int lines = closed ? numPoints : numPoints - 1;
+
+    // The first and the last line that have any length, and how many there are.
+    int first = -1;
+    int last = -1;
+    int sides = 0;
+    for (int i = 0; i < lines; i++) {
+        int next = (i + 1 < numPoints) ? i + 1 : 0;
+        if (points[i].x != points[next].x || points[i].y != points[next].y) {
+            if (first < 0) {
+                first = i;
+            }
+            last = i;
+            sides++;
+        }
+    }
+
+    if (first < 0) {
+        pntr_draw_point(dst, points[0].x, points[0].y, color);
+        return;
+    }
+
+    if (closed && sides <= 2) {
+        pntr_draw_line(dst, points[first].x, points[first].y, points[first + 1].x, points[first + 1].y, color);
+        return;
+    }
+
+    pntr_vector avoid[4];
+    int previous = -1;
+    for (int i = first; i <= last; i++) {
+        int next = (i + 1 < numPoints) ? i + 1 : 0;
+        if (points[i].x == points[next].x && points[i].y == points[next].y) {
+            continue;
+        }
+
+        int avoidLines = 0;
+        if (previous >= 0) {
+            avoid[0] = points[previous];
+            avoid[1] = points[(previous + 1 < numPoints) ? previous + 1 : 0];
+            avoidLines = 1;
+        }
+        if (closed && i == last && previous != first) {
+            avoid[avoidLines * 2] = points[first];
+            avoid[avoidLines * 2 + 1] = points[first + 1];
+            avoidLines++;
+        }
+
+        _pntr_draw_line_core(dst, points[i].x, points[i].y, points[next].x, points[next].y, 1, avoid, avoidLines, color);
+        previous = i;
+    }
+}
+
+/**
  * Draws a line on the given image.
  *
  * @details Both endpoints are painted, so a line from `x = 0` to `x = 10` covers 11
@@ -2745,7 +2939,7 @@ static void _pntr_draw_line_core(pntr_image *dst, int startPosX, int startPosY, 
  * @see pntr_draw_line_vertical()
  */
 PNTR_API void pntr_draw_line(pntr_image *dst, int startPosX, int startPosY, int endPosX, int endPosY, pntr_color color) {
-    _pntr_draw_line_core(dst, startPosX, startPosY, endPosX, endPosY, 1, color);
+    _pntr_draw_line_core(dst, startPosX, startPosY, endPosX, endPosY, 1, NULL, 0, color);
 }
 
 /**
@@ -2879,13 +3073,15 @@ PNTR_API void pntr_draw_line_thick(pntr_image *dst, int startPosX, int startPosY
         return;
     }
 
-    _pntr_draw_line_core(dst, startPosX, startPosY, endPosX, endPosY, thickness, color);
+    _pntr_draw_line_core(dst, startPosX, startPosY, endPosX, endPosY, thickness, NULL, 0, color);
 }
 
 /**
  * Draws a cubic bezier curve on the given image.
  *
  * @details The curve is drawn as a chain of lines, so it covers both of its endpoints.
+ * Each pixel is painted once, so a translucent color blends evenly along it, except where
+ * the curve loops back across itself.
  *
  * @param dst The image to draw the curve onto.
  * @param point1 The point the curve starts at.
@@ -2927,6 +3123,12 @@ PNTR_API void pntr_draw_line_curve_thick(pntr_image* dst, pntr_vector point1, pn
 
     float t_step = 1.0f / (float)segments;
     pntr_vector last = point1;
+
+    // A thin curve leaves out the pixels of the line before each line, so the pixels two
+    // of them share are painted once. Lines too short to leave their first pixel are
+    // passed over, which leaves the first line drawn to paint the start of the curve.
+    pntr_vector previous[2] = { point1, point1 };
+    bool drawn = false;
     for (int i_step = 1; i_step <= segments; ++i_step) {
         float t = t_step * (float)i_step;
         float u = 1.0f - t;
@@ -2936,9 +3138,22 @@ PNTR_API void pntr_draw_line_curve_thick(pntr_image* dst, pntr_vector point1, pn
         float w4 = t * t * t;
         float x = w1 * (float)point1.x + w2 * (float)point2.x + w3 * (float)point3.x + w4 * (float)point4.x;
         float y = w1 * (float)point1.y + w2 * (float)point2.y + w3 * (float)point3.y + w4 * (float)point4.y;
-        pntr_draw_line_thick(dst, last.x, last.y, _pntr_float_to_int_clamped(x), _pntr_float_to_int_clamped(y), thickness, color);
-        last.x = _pntr_float_to_int_clamped(x);
-        last.y = _pntr_float_to_int_clamped(y);
+        pntr_vector next = PNTR_CLITERAL(pntr_vector) { .x = _pntr_float_to_int_clamped(x), .y = _pntr_float_to_int_clamped(y) };
+        if (thickness != 1) {
+            pntr_draw_line_thick(dst, last.x, last.y, next.x, next.y, thickness, color);
+        }
+        else if (next.x != last.x || next.y != last.y) {
+            _pntr_draw_line_core(dst, last.x, last.y, next.x, next.y, 1, previous, drawn ? 1 : 0, color);
+            previous[0] = last;
+            previous[1] = next;
+            drawn = true;
+        }
+        last = next;
+    }
+
+    // Every line was too short to leave its first pixel.
+    if (thickness == 1 && !drawn) {
+        pntr_draw_point(dst, point1.x, point1.y, color);
     }
 }
 
@@ -2946,7 +3161,9 @@ PNTR_API void pntr_draw_line_curve_thick(pntr_image* dst, pntr_vector point1, pn
  * Draws a connected series of lines through the given points.
  *
  * @details Every point is painted, including the first and the last. Unlike
- * pntr_draw_polygon(), the last point is not joined back to the first.
+ * pntr_draw_polygon(), the last point is not joined back to the first. Each pixel is
+ * painted once, so a translucent color blends evenly where the lines meet, except where
+ * the lines cross or run back over each other away from a corner.
  *
  * @param dst The image to draw the lines onto.
  * @param points The points to connect.
@@ -2984,6 +3201,11 @@ PNTR_API void pntr_draw_polyline_thick(pntr_image* dst, pntr_vector* points, int
 
     if (numPoints == 1) {
         pntr_draw_point_vec(dst, points, color);
+        return;
+    }
+
+    if (thickness == 1) {
+        _pntr_draw_thin_path(dst, points, numPoints, false, color);
         return;
     }
 
@@ -3898,6 +4120,7 @@ PNTR_API void pntr_draw_triangle_thick_vec(pntr_image *dst, pntr_vector point1, 
  * Draw a triangle on an image.
  *
  * @details Every one of the three points is painted, along with the lines between them.
+ * Each pixel is painted once, so a translucent color blends evenly at the corners.
  *
  * @param dst The image of which to draw the triangle.
  * @param x1 The x coordinate of the first point.
@@ -3926,6 +4149,16 @@ PNTR_API void pntr_draw_triangle(pntr_image* dst, int x1, int y1, int x2, int y2
  * @param color The line color for the triangle.
  */
 PNTR_API void pntr_draw_triangle_thick(pntr_image* dst, int x1, int y1, int x2, int y2, int x3, int y3, int thickness, pntr_color color) {
+    if (thickness == 1) {
+        pntr_vector points[3] = {
+            PNTR_CLITERAL(pntr_vector) { .x = x1, .y = y1 },
+            PNTR_CLITERAL(pntr_vector) { .x = x2, .y = y2 },
+            PNTR_CLITERAL(pntr_vector) { .x = x3, .y = y3 }
+        };
+        _pntr_draw_thin_path(dst, points, 3, true, color);
+        return;
+    }
+
     pntr_draw_line_thick(dst, x1, y1, x2, y2, thickness, color);
     pntr_draw_line_thick(dst, x2, y2, x3, y3, thickness, color);
     pntr_draw_line_thick(dst, x3, y3, x1, y1, thickness, color);
@@ -3997,7 +4230,9 @@ PNTR_API void pntr_draw_line_thick_vec(pntr_image* dst, pntr_vector start, pntr_
 /**
  * Draws the outline of a polygon through the given points.
  *
- * @details Every point is painted, and the last point is joined back to the first.
+ * @details Every point is painted, and the last point is joined back to the first. Each
+ * pixel is painted once, so a translucent color blends evenly where the lines meet,
+ * except where the lines cross or run back over each other away from a corner.
  *
  * @param dst The image to draw the polygon onto.
  * @param points The corners of the polygon.
@@ -4031,6 +4266,11 @@ PNTR_API void pntr_draw_polygon(pntr_image* dst, pntr_vector* points, int numPoi
  */
 PNTR_API void pntr_draw_polygon_thick(pntr_image* dst, pntr_vector* points, int numPoints, int thickness, pntr_color color) {
     if (dst == NULL || color.rgba.a == 0 || numPoints <= 0 || points == NULL) {
+        return;
+    }
+
+    if (thickness == 1) {
+        _pntr_draw_thin_path(dst, points, numPoints, true, color);
         return;
     }
 
