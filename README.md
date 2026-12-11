@@ -345,6 +345,14 @@ cmake --build build
 ctest --test-dir build -V
 ```
 
+The tests compare each example with its screenshot in [examples](examples). After a change that alters what an example draws, regenerate them and commit the ones that changed:
+
+``` bash
+cmake -B build -DPNTR_BUILD_EXAMPLES=true
+cmake --build build --target pntr_examples_output
+cp build/examples/pntr_examples_*.png examples/
+```
+
 ### Documentation
 
 To build the documentation, use [Doxygen](https://www.doxygen.nl)...

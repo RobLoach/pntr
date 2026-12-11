@@ -15,6 +15,12 @@ target_link_libraries(pntr_examples PUBLIC
     #m
 )
 
+# Floating point contraction moves a pixel on CPUs with fused multiply-add, and the
+# screenshots are compared without it by test/pntr_test_examples.c.
+if(NOT MSVC)
+    target_compile_options(pntr_examples PRIVATE -ffp-contract=off)
+endif()
+
 # pntr_examples_output
 add_custom_target(pntr_examples_output
     COMMAND pntr_examples
