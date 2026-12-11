@@ -3481,6 +3481,67 @@ MODULE(pntr, {
             pntr_unload_image(image);
         });
 
+        IT("thin outlines paint the pixels their lines share once", {
+            // Each line of a triangle, polygon, polyline or curve painted both of its
+            // endpoints, so every corner was painted by the line arriving at it and again by
+            // the line leaving it, along with any pixel beside it that both lines stepped
+            // onto where the corner is sharp. The translucent color shows a pixel painted
+            // twice. Without blending, a translucent color isn't drawn, so opaque stands in
+            // for it there.
+            pntr_color color = pntr_alphablend() ? pntr_new_color(255, 0, 0, 100) : PNTR_RED;
+            pntr_image* once = pntr_test_canvas(1, 1);
+            NEQUALS(once, NULL);
+            pntr_draw_point(once, 0, 0, color);
+            pntr_color single = pntr_image_get_color(once, 0, 0);
+            pntr_unload_image(once);
+
+            // A sharp corner, repeated points, a polygon of only two distinct points, and a
+            // line that turns straight back on itself.
+            pntr_vector polygon[7] = {{20, 20}, {180, 30}, {150, 170}, {150, 170}, {60, 150}, {30, 90}, {170, 40}};
+            pntr_vector line[2] = {{10, 10}, {90, 60}};
+            pntr_vector polyline[6] = {{10, 10}, {10, 10}, {190, 20}, {20, 24}, {100, 100}, {60, 60}};
+
+            for (int shape = 0; shape < 9; shape++) {
+                pntr_image* image = pntr_test_canvas(200, 200);
+                pntr_image* opaque = pntr_test_canvas(200, 200);
+                NEQUALS(image, NULL);
+                NEQUALS(opaque, NULL);
+
+                for (int pass = 0; pass < 2; pass++) {
+                    pntr_image* dst = (pass == 0) ? image : opaque;
+                    pntr_color c = (pass == 0) ? color : PNTR_RED;
+                    switch (shape) {
+                        case 0: pntr_draw_triangle(dst, 10, 10, 180, 40, 60, 180, c); break;
+                        case 1: pntr_draw_triangle(dst, 10, 10, 190, 20, 10, 14, c); break;
+                        case 2: pntr_draw_triangle(dst, 10, 10, 100, 50, 190, 90, c); break;
+                        case 3: pntr_draw_polygon(dst, polygon, 7, c); break;
+                        case 4: pntr_draw_polygon(dst, line, 2, c); break;
+                        case 5: pntr_draw_polyline(dst, polyline, 6, c); break;
+                        case 6: pntr_draw_polyline_thick(dst, polygon, 6, 1, c); break;
+                        case 7: pntr_draw_line_curve(dst, PNTR_CLITERAL(pntr_vector) {10, 190}, PNTR_CLITERAL(pntr_vector) {40, 10}, PNTR_CLITERAL(pntr_vector) {160, 10}, PNTR_CLITERAL(pntr_vector) {190, 190}, 20, c); break;
+                        case 8: pntr_draw_line_curve(dst, PNTR_CLITERAL(pntr_vector) {10, 190}, PNTR_CLITERAL(pntr_vector) {40, 10}, PNTR_CLITERAL(pntr_vector) {160, 10}, PNTR_CLITERAL(pntr_vector) {190, 190}, 500, c); break;
+                    }
+                }
+
+                // Every painted pixel took the color once, and the translucent outline covers
+                // the same pixels as the opaque one.
+                int painted = 0;
+                for (int y = 0; y < 200; y++) {
+                    for (int x = 0; x < 200; x++) {
+                        EQUALS(pntr_test_painted(image, x, y), pntr_test_painted(opaque, x, y));
+                        if (pntr_test_painted(image, x, y)) {
+                            COLOREQUALS(pntr_image_get_color(image, x, y), single);
+                            painted++;
+                        }
+                    }
+                }
+                GREATER(painted, 0);
+
+                pntr_unload_image(image);
+                pntr_unload_image(opaque);
+            }
+        });
+
         IT("pntr_draw_polygon_fill() covers the bounds of its points", {
             pntr_image* image = pntr_test_canvas(40, 40);
             NEQUALS(image, NULL);
