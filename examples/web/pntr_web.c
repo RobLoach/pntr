@@ -1,11 +1,12 @@
 /**
  * pntr_web: Draws an image with pntr, for index.html to put on a canvas.
  *
- * Only pntr_web_draw() needs EMSCRIPTEN_KEEPALIVE here. The pntr functions index.html
- * uses, like pntr_image_get_data() and pntr_unload_image(), are exported by pntr.h itself.
+ * PNTR_API is EMSCRIPTEN_KEEPALIVE here, so the pntr functions index.html uses, like
+ * pntr_image_get_data() and pntr_unload_image(), are exported along with pntr_web_draw().
  */
 #include <emscripten.h>
 
+#define PNTR_API EMSCRIPTEN_KEEPALIVE
 #define PNTR_ENABLE_DEFAULT_FONT
 #define PNTR_IMPLEMENTATION
 #include "pntr.h"

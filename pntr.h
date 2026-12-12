@@ -319,23 +319,21 @@
 #endif
 
 #ifndef PNTR_API
-    #if defined(__EMSCRIPTEN__)
-        // EMSCRIPTEN_KEEPALIVE, without needing emscripten.h.
-        #define PNTR_API __attribute__((used))
-    #else
-        /**
-         * Prefix applied to all pntr methods.
-         *
-         * When compiling with Emscripten, this defaults to `__attribute__((used))`, which is
-         * what `EMSCRIPTEN_KEEPALIVE` expands to. That exports every pntr method to JavaScript,
-         * as `Module._pntr_new_image()` and friends, without listing them in
-         * `EXPORTED_FUNCTIONS`. It also keeps them all in the build, so to let the linker drop
-         * the ones you don't call, define `PNTR_API` as empty before including pntr.h:
-         *
-         *     #define PNTR_API
-         */
-        #define PNTR_API
-    #endif
+    /**
+     * Prefix applied to all pntr methods.
+     *
+     * With Emscripten, to call every pntr method from JavaScript, as `Module._pntr_new_image()`
+     * and friends, without listing them in `EXPORTED_FUNCTIONS`, define it before including
+     * pntr.h:
+     *
+     *     #include <emscripten.h>
+     *     #define PNTR_API EMSCRIPTEN_KEEPALIVE
+     *
+     * That keeps every one of them in the build, though, so an application that only calls
+     * pntr from C is smaller without it. Methods that take or return a struct, like a
+     * `pntr_color`, take or return it through a pointer to memory in the wasm heap.
+     */
+    #define PNTR_API
 #endif
 
 // Pixel Format. Default to PNTR_PIXELFORMAT_RGBA

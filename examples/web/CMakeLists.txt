@@ -6,8 +6,8 @@
 #     cmake --build build-web
 #     python3 -m http.server -d build-web
 #
-# Nothing is listed in EXPORTED_FUNCTIONS. Under Emscripten, PNTR_API marks every pntr
-# function as EMSCRIPTEN_KEEPALIVE, so index.html can call them all as Module._pntr_*().
+# Nothing is listed in EXPORTED_FUNCTIONS. pntr_web.c defines PNTR_API as EMSCRIPTEN_KEEPALIVE,
+# so index.html can call every pntr function as Module._pntr_*().
 cmake_minimum_required(VERSION 3.11)
 project(pntr_web LANGUAGES C)
 

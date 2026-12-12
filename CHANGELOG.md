@@ -13,16 +13,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `PNTR_PIXELFORMAT_RGB565`, a 16-bit pixel format with one `uint16_t` per pixel, for `pntr_image_to_pixelformat()` and `pntr_image_from_pixelformat()` ([#167]).
 - `PNTR_MAX_ARC_SEGMENTS`, the most segments an arc picks for itself. Defaults to `64`.
 - `pntr_image_get_width()`, `pntr_image_get_height()`, `pntr_image_get_pitch()` and `pntr_image_get_data()`, so bindings like JavaScript can read an image without knowing the layout of `pntr_image`. Each returns `0` or `NULL` for a `NULL` image.
-- `examples/web`, which draws with pntr in WebAssembly and shows it on a canvas. CI builds it with Emscripten.
+- `examples/web`, which draws with pntr in WebAssembly and shows it on a canvas. CI builds it with Emscripten. It defines `PNTR_API` as `EMSCRIPTEN_KEEPALIVE` to call pntr from JavaScript; functions that take or return a struct, like a `pntr_color`, do so through a pointer into the wasm heap.
 
 ### Changed
 
 - **Positive angles rotate images clockwise.** `pntr_image_rotate()`, `pntr_draw_image_rotated()`, `pntr_draw_image_rotated_rec()` and `pntr_draw_image_rotozoom()` turned positive angles counterclockwise on screen, although `pntr_image_rotate()` was documented as clockwise. They now turn clockwise, the same as the arcs and raylib's `DrawTexturePro()`, so `pntr_image_rotate(image, 90.0f, filter)` puts the top left corner at the top right. Negative angles turn counterclockwise. The pivot still lands on `posX`, `posY`.
 
   **What to do:** negate your angle to keep the old direction, or drop any negation you added to work around it. [pntr_tiled] passes Tiled's clockwise object rotation straight through, which now turns the right way.
-- **pntr exports itself under Emscripten.** When `__EMSCRIPTEN__` is defined and `PNTR_API` isn't, `PNTR_API` is now `__attribute__((used))`, which is what `EMSCRIPTEN_KEEPALIVE` expands to, so every pntr function is callable from JavaScript as `Module._pntr_*()` without listing it in `EXPORTED_FUNCTIONS`. Nothing changes on other platforms.
-
-  **What to do:** nothing, unless the larger build matters: every pntr function is now kept in it. Define `PNTR_API` as empty before including `pntr.h` to let the linker drop the ones you don't call.
 - **Updated the vendored dependencies**: stb_image 2.34, stb_image_write 1.19, stb_truetype 1.28, cute_png 1.06 and the latest utf8.h. stb_image_write now fixes the JPEG encoder's signed shift itself, so pntr's local patch for it is gone; cute_png carries a new one, since 1.06 repeats a typedef that C99 rejects.
 - **`pntr_draw_arc_thick()` and `pntr_draw_arc_fill()` reach `endAngle`.** `segments` is now the number of lines, through `segments + 1` points, so a thick `0` to `360` arc closes. `pntr_draw_arc()` stays half-open.
 - **A `segments` of zero or less picks a count** in all three arc functions, capped at `PNTR_MAX_ARC_SEGMENTS`, rather than drawing nothing.

@@ -189,10 +189,9 @@ jobs:
         version: 6.0.12
 
     - name: WebAssembly
-      # pntr exports itself to JavaScript under Emscripten -- PNTR_API becomes
-      # EMSCRIPTEN_KEEPALIVE -- and none of the gcc or clang steps above can see that. This
-      # builds examples/web, which only exists to call pntr from a browser, so a change that
-      # breaks the wasm build, or the getters it reads images through, fails here. One small
+      # None of the gcc or clang steps above build for WebAssembly. This builds examples/web,
+      # which defines PNTR_API as EMSCRIPTEN_KEEPALIVE to call pntr from a browser, so a change
+      # that breaks the wasm build, or the getters it reads images through, fails here. One small
       # file through emcc, so it costs seconds once emsdk is installed.
       run: |
         emcmake cmake -S examples/web -B build-web
