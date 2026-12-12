@@ -26,7 +26,7 @@ int main() {
 [![Example: Fonts](examples/pntr_examples_fonts.png)](examples/pntr_examples_fonts.h)
 [![Example: Sprite](examples/pntr_examples_sprite.png)](examples/pntr_examples_sprite.h)
 
-[examples/web](examples/web) draws with *pntr* in WebAssembly and puts the image on a canvas. Under [Emscripten](https://emscripten.org), every *pntr* function is exported to JavaScript by default, as `Module._pntr_new_image()` and so on:
+[examples/web](examples/web) draws with *pntr* in WebAssembly and puts the image on a canvas. It defines `PNTR_API` as `EMSCRIPTEN_KEEPALIVE`, so [Emscripten](https://emscripten.org) exports every *pntr* function to JavaScript, as `Module._pntr_new_image()` and so on:
 
 ``` bash
 emcmake cmake -S examples/web -B build-web
