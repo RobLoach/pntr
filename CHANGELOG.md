@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `pntr_font_line_height()`, how far a newline moves down with the given font, which is the spacing `pntr_draw_text()` uses.
 - `PNTR_FILTER_BOX`, which averages every source pixel that each new pixel covers, for smooth results when scaling down. `PNTR_FILTER_BILINEAR` blends at most four, so it skips pixels below half size, and blends none at exactly half.
+- `PNTR_FILTER_LAST`, one past the last filter.
 - `pntr_draw_image_flipped_tint()` and `pntr_draw_image_flipped_tint_rec()`, which draw an image flipped or transposed and tinted in one pass.
 - `PNTR_PIXELFORMAT_RGB565`, a 16-bit pixel format with one `uint16_t` per pixel, for `pntr_image_to_pixelformat()` and `pntr_image_from_pixelformat()` ([#167]).
 - `PNTR_MAX_ARC_SEGMENTS`, the most segments an arc picks for itself. Defaults to `64`.
@@ -29,6 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **Unknown filters are refused everywhere.** `pntr_image_resize()`, `pntr_image_rotate()` and `pntr_font_scale()` return `NULL` with `PNTR_ERROR_INVALID_ARGS`, and the image drawing functions draw nothing, where each used to pick a different fallback.
+- `pntr_draw_image_scaled()` and `pntr_draw_image_scaled_rec()` with `PNTR_FILTER_NEARESTNEIGHBOR` no longer read outside of source images 32768 pixels or wider, or past the end on large upscales.
 - **Ellipses with large radii no longer overflow.** `pntr_draw_ellipse()`, `pntr_draw_ellipse_thick()` and `pntr_draw_ellipse_fill()` kept their squared radii in a `long`, which is 32-bit on Windows, where it overflowed from a radius of about 215. They're `int64_t` now, with the positions in `int`.
 - **pntr compiles with clang under `-Werror`.** clang's `-Wimplicit-int-float-conversion` caught ints compared against floats in `_pntr_ceilf()`, the TrueType `pow()` fallback, `PNTR_FMODF()` and the rotated image drawing, and the `-Wmaybe-uninitialized` pragma for stb_image is now gcc-only.
 - **Failed image allocations no longer dereference `NULL`.** `pntr_image_from_pixelformat()` checks the new image for the 32-bit formats like it does for the others, and `pntr_cute_png_save_image_to_memory()` and `pntr_cute_png_load_image_from_memory()` refuse `NULL` with `PNTR_ERROR_INVALID_ARGS`.

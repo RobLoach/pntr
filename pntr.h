@@ -501,7 +501,8 @@ typedef enum pntr_pixelformat {
 typedef enum pntr_filter {
     PNTR_FILTER_NEARESTNEIGHBOR = 0, /**< Nearest-neighbor interpolation for fast processing. Good for a pixel art look. */
     PNTR_FILTER_BILINEAR, /**< Bilinear interpolation will combine multiple pixels together when processing for smoother scaling. */
-    PNTR_FILTER_BOX /**< Averages every source pixel that each new pixel covers. Best for scaling down, where the other filters skip pixels. Rotated drawing uses PNTR_FILTER_BILINEAR in its place. */
+    PNTR_FILTER_BOX, /**< Averages every source pixel that each new pixel covers. Best for scaling down, where the other filters skip pixels. Rotated drawing uses PNTR_FILTER_BILINEAR in its place. */
+    PNTR_FILTER_LAST /**< One past the last filter, for looping over them or checking that one is valid. Not a filter itself. */
 } pntr_filter;
 
 /**
@@ -5541,7 +5542,7 @@ PNTR_API pntr_image* pntr_image_scale(pntr_image* image, float scaleX, float sca
  * @see pntr_image_scale()
  */
 PNTR_API pntr_image* pntr_image_resize(pntr_image* image, int newWidth, int newHeight, pntr_filter filter) {
-    if (image == NULL || newWidth <= 0 || newHeight <= 0 || filter < 0) {
+    if (image == NULL || newWidth <= 0 || newHeight <= 0 || filter < 0 || filter >= PNTR_FILTER_LAST) {
         return (pntr_image*)pntr_set_error(PNTR_ERROR_INVALID_ARGS);
     }
 
@@ -6323,6 +6324,10 @@ PNTR_API pntr_font* pntr_font_scale(pntr_font* font, float scaleX, float scaleY,
 
     // Resize the atlas.
     pntr_image* resizedAtlas = pntr_image_scale(output->atlas, scaleX, scaleY, filter);
+    if (resizedAtlas == NULL) {
+        pntr_unload_font(output);
+        return NULL;
+    }
     pntr_unload_image(output->atlas);
     output->atlas = resizedAtlas;
 
@@ -8171,7 +8176,7 @@ PNTR_API void pntr_draw_image_scaled(pntr_image* dst, pntr_image* src, int posX,
  * @see pntr_draw_image_rotozoom()
  */
 PNTR_API void pntr_draw_image_scaled_rec(pntr_image* dst, pntr_image* src, pntr_rectangle srcRect, int posX, int posY, float scaleX, float scaleY, float offsetX, float offsetY, pntr_filter filter, pntr_color tint) {
-    if (dst == NULL || src == NULL || scaleX <= 0.0f || scaleY <= 0.0f) {
+    if (dst == NULL || src == NULL || filter < 0 || filter >= PNTR_FILTER_LAST || scaleX <= 0.0f || scaleY <= 0.0f) {
         return;
     }
 
@@ -8245,8 +8250,9 @@ PNTR_API void pntr_draw_image_scaled_rec(pntr_image* dst, pntr_image* src, pntr_
         break;
         case PNTR_FILTER_NEARESTNEIGHBOR:
         default: {
-            int xRatio = (srcRect.width << 16) / newWidth + 1;
-            int yRatio = (srcRect.height << 16) / newHeight + 1;
+            // 16.16 fixed point in 64 bits, so wide images and large upscales don't overflow.
+            int64_t xRatio = ((int64_t)srcRect.width << 16) / newWidth + 1;
+            int64_t yRatio = ((int64_t)srcRect.height << 16) / newHeight + 1;
 
             // The columns that land inside the clip, found once rather than at every pixel.
             // Widened, so a position near the end of the int range can't overflow.
@@ -8259,11 +8265,12 @@ PNTR_API void pntr_draw_image_scaled_rec(pntr_image* dst, pntr_image* src, pntr_
                 if (yPosition < dst->clip.y || yPosition >= dst->clip.y + dst->clip.height) {
                     continue;
                 }
-                int y2 = (y * yRatio) >> 16;
+                // The + 1 on the ratio can step past the last pixel, so clamp to it.
+                int y2 = PNTR_MIN((int)((y * yRatio) >> 16), srcRect.height - 1);
                 pntr_color* srcRow = &PNTR_PIXEL(src, srcRect.x, srcRect.y + y2);
                 pntr_color* dstRow = &PNTR_PIXEL(dst, 0, yPosition);
                 for (int x = xStart; x < xEnd; x++) {
-                    pntr_color pixel = srcRow[(x * xRatio) >> 16];
+                    pntr_color pixel = srcRow[PNTR_MIN((int)((x * xRatio) >> 16), srcRect.width - 1)];
                     if (tint.value != PNTR_WHITE_VALUE) {
                         pixel = pntr_color_tint(pixel, tint);
                     }
@@ -8489,7 +8496,7 @@ static void _pntr_draw_image_quarter_turn(pntr_image* dst, pntr_image* src, pntr
  * @see pntr_draw_image_scaled_rec()
  */
 PNTR_API void pntr_draw_image_rotozoom(pntr_image* dst, pntr_image* src, pntr_rectangle srcRect, int posX, int posY, float rotation, float scaleX, float scaleY, float originX, float originY, pntr_filter filter, pntr_color tint) {
-    if (dst == NULL || src == NULL) {
+    if (dst == NULL || src == NULL || filter < 0 || filter >= PNTR_FILTER_LAST) {
         return;
     }
 
@@ -8580,12 +8587,9 @@ PNTR_API void pntr_draw_image_rotozoom(pntr_image* dst, pntr_image* src, pntr_re
 
             if (filter == PNTR_FILTER_NEARESTNEIGHBOR) {
                 srcColor = PNTR_PIXEL(src, srcXint, srcYint);
-            } else if (filter == PNTR_FILTER_BILINEAR || filter == PNTR_FILTER_BOX) {
-                srcColor = _pntr_image_get_color_bilinear_rec(src, srcRect, srcX, srcY);
             }
             else {
-                // Unsupported filter
-                return;
+                srcColor = _pntr_image_get_color_bilinear_rec(src, srcRect, srcX, srcY);
             }
 
             // Draw the pixel
@@ -8627,7 +8631,7 @@ PNTR_API void pntr_draw_image_rotozoom(pntr_image* dst, pntr_image* src, pntr_re
  * @see pntr_unload_image()
  */
 PNTR_API pntr_image* pntr_image_rotate(pntr_image* image, float degrees, pntr_filter filter) {
-    if (image == NULL) {
+    if (image == NULL || filter < 0 || filter >= PNTR_FILTER_LAST) {
         return (pntr_image*)pntr_set_error(PNTR_ERROR_INVALID_ARGS);
     }
 
@@ -8758,7 +8762,7 @@ PNTR_API void pntr_draw_image_rotated(pntr_image* dst, pntr_image* src, int posX
  * @see pntr_draw_image_rotated()
  */
 PNTR_API void pntr_draw_image_rotated_rec(pntr_image* dst, pntr_image* src, pntr_rectangle srcRect, int posX, int posY, float degrees, float offsetX, float offsetY, pntr_filter filter) {
-    if (dst == NULL || src == NULL) {
+    if (dst == NULL || src == NULL || filter < 0 || filter >= PNTR_FILTER_LAST) {
         return;
     }
 
