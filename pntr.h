@@ -586,6 +586,8 @@ PNTR_API void pntr_draw_circle_fill(pntr_image* dst, int centerX, int centerY, i
 PNTR_API void pntr_draw_polygon(pntr_image* dst, pntr_vector* points, int numPoints, pntr_color color);
 PNTR_API void pntr_draw_polygon_fill(pntr_image* dst, pntr_vector* points, int numPoints, pntr_color color);
 PNTR_API void pntr_draw_polyline(pntr_image* dst, pntr_vector* points, int numPoints, pntr_color color);
+PNTR_API void pntr_draw_spline(pntr_image* dst, pntr_vector* points, int numPoints, int segments, pntr_color color);
+PNTR_API void pntr_draw_spline_fill(pntr_image* dst, pntr_vector* points, int numPoints, int segments, pntr_color color);
 PNTR_API void pntr_draw_arc(pntr_image* dst, int centerX, int centerY, float radius, float startAngle, float endAngle, int segments, pntr_color color);
 PNTR_API void pntr_draw_arc_fill(pntr_image* dst, int centerX, int centerY, float radius, float startAngle, float endAngle, int segments, pntr_color color);
 PNTR_API void pntr_draw_rectangle_rounded(pntr_image* dst, int x, int y, int width, int height, int topLeftRadius, int topRightRadius, int bottomLeftRadius, int bottomRightRadius, pntr_color color);
@@ -697,6 +699,7 @@ PNTR_API void pntr_draw_ellipse_thick(pntr_image* dst, int centerX, int centerY,
 PNTR_API void pntr_draw_circle_thick(pntr_image* dst, int centerX, int centerY, int radius, int thickness, pntr_color color);
 PNTR_API void pntr_draw_polygon_thick(pntr_image* dst, pntr_vector* points, int numPoints, int thickness, pntr_color color);
 PNTR_API void pntr_draw_polyline_thick(pntr_image* dst, pntr_vector* points, int numPoints, int thickness, pntr_color color);
+PNTR_API void pntr_draw_spline_thick(pntr_image* dst, pntr_vector* points, int numPoints, int segments, int thickness, pntr_color color);
 PNTR_API void pntr_draw_arc_thick(pntr_image* dst, int centerX, int centerY, float radius, float startAngle, float endAngle, int segments, int thickness, pntr_color color);
 PNTR_API void pntr_draw_rectangle_thick_rounded(pntr_image* dst, int x, int y, int width, int height, int topLeftRadius, int topRightRadius, int bottomLeftRadius, int bottomRightRadius, int thickness, pntr_color color);
 PNTR_API void pntr_draw_line_vertical_thick(pntr_image* dst, int posX, int posY, int height, int thickness, pntr_color color);
@@ -2988,6 +2991,160 @@ PNTR_API void pntr_draw_polyline_thick(pntr_image* dst, pntr_vector* points, int
     for (int i = 0; i < numPoints - 1; i++) {
         pntr_draw_line_thick_vec(dst, points[i], points[i + 1], thickness, color);
     }
+}
+
+/**
+ * Finds a point along a Catmull-Rom spline.
+ *
+ * @param points The points the spline passes through.
+ * @param numPoints How many points there are, without the first one repeated at the end.
+ * @param closed Whether the last point joins back to the first.
+ * @param index Which point to start from.
+ * @param step How many segments past that point, from 0 to segments.
+ * @param segments How many segments there are between two points.
+ *
+ * @internal
+ */
+static pntr_vector _pntr_spline_point(const pntr_vector* points, int numPoints, bool closed, int index, int step, int segments) {
+    int last = numPoints - 1;
+    pntr_vector p1 = points[index];
+    pntr_vector p2 = points[(index < last) ? index + 1 : (closed ? 0 : last)];
+
+    // The spline passes through its points exactly, whatever the floats below round to.
+    if (step <= 0) {
+        return p1;
+    }
+    if (step >= segments) {
+        return p2;
+    }
+
+    // An open spline repeats its end points, as there is nothing past them to bend toward.
+    pntr_vector p0 = points[(index > 0) ? index - 1 : (closed ? last : 0)];
+    pntr_vector p3 = points[(index < last - 1) ? index + 2 : (closed ? (index + 2) % numPoints : last)];
+
+    float t = (float)step / (float)segments;
+    float w0 = t * (t * (2.0f - t) - 1.0f) / 2.0f;
+    float w1 = (t * t * (3.0f * t - 5.0f) + 2.0f) / 2.0f;
+    float w2 = t * (t * (4.0f - 3.0f * t) + 1.0f) / 2.0f;
+    float w3 = t * t * (t - 1.0f) / 2.0f;
+    float x = w0 * (float)p0.x + w1 * (float)p1.x + w2 * (float)p2.x + w3 * (float)p3.x;
+    float y = w0 * (float)p0.y + w1 * (float)p1.y + w2 * (float)p2.y + w3 * (float)p3.y;
+    return PNTR_CLITERAL(pntr_vector) {
+        .x = _pntr_float_to_int_clamped(PNTR_FLOORF(x + 0.5f)),
+        .y = _pntr_float_to_int_clamped(PNTR_FLOORF(y + 0.5f))
+    };
+}
+
+/**
+ * Whether the last of the points repeats the first, which closes a spline.
+ *
+ * @internal
+ */
+static bool _pntr_spline_closed(const pntr_vector* points, int numPoints) {
+    return numPoints > 2 && points[0].x == points[numPoints - 1].x && points[0].y == points[numPoints - 1].y;
+}
+
+/**
+ * Draws a smooth curve that passes through all of the given points.
+ *
+ * @details This is a Catmull-Rom spline, so unlike pntr_draw_line_curve() there are no
+ * control points to work out. Repeat the first point at the end for a closed curve that is
+ * smooth all the way around, and matches pntr_draw_spline_fill().
+ *
+ * @param dst The image to draw the curve onto.
+ * @param points The points to pass through.
+ * @param numPoints How many points there are.
+ * @param segments How many lines to draw between each two points. Zero or fewer draws nothing.
+ * @param color The color of the curve.
+ *
+ * @see pntr_draw_spline_thick()
+ * @see pntr_draw_spline_fill()
+ * @see pntr_draw_line_curve()
+ */
+PNTR_API void pntr_draw_spline(pntr_image* dst, pntr_vector* points, int numPoints, int segments, pntr_color color) {
+    pntr_draw_spline_thick(dst, points, numPoints, segments, 1, color);
+}
+
+/**
+ * Draws a smooth curve that passes through all of the given points, with thickness.
+ *
+ * @details A single point is drawn as a single pixel, like with pntr_draw_polyline_thick().
+ *
+ * @param dst The image to draw the curve onto.
+ * @param points The points to pass through. Repeat the first point at the end to close the curve.
+ * @param numPoints How many points there are.
+ * @param segments How many lines to draw between each two points. Zero or fewer draws nothing.
+ * @param thickness How many pixels wide the curve should be.
+ * @param color The color of the curve.
+ *
+ * @see pntr_draw_spline()
+ * @see pntr_draw_polyline_thick()
+ */
+PNTR_API void pntr_draw_spline_thick(pntr_image* dst, pntr_vector* points, int numPoints, int segments, int thickness, pntr_color color) {
+    if (dst == NULL || points == NULL || numPoints <= 0 || segments <= 0 || color.rgba.a == 0) {
+        return;
+    }
+
+    if (numPoints == 1) {
+        pntr_draw_point_vec(dst, points, color);
+        return;
+    }
+
+    bool closed = _pntr_spline_closed(points, numPoints);
+    int spans = numPoints - 1;
+    pntr_vector last = points[0];
+    for (int i = 0; i < spans; i++) {
+        for (int step = 1; step <= segments; step++) {
+            pntr_vector next = _pntr_spline_point(points, closed ? spans : numPoints, closed, i, step, segments);
+            pntr_draw_line_thick_vec(dst, last, next, thickness, color);
+            last = next;
+        }
+    }
+}
+
+/**
+ * Fills the smooth closed curve that passes through all of the given points.
+ *
+ * @details The last point always joins back to the first, whether or not it repeats it.
+ *
+ * @param dst The image to fill the curve onto.
+ * @param points The points to pass through.
+ * @param numPoints How many points there are.
+ * @param segments How many lines to use between each two points. Zero or fewer draws nothing.
+ * @param color The fill color.
+ *
+ * @see pntr_draw_spline()
+ * @see pntr_draw_polygon_fill()
+ */
+PNTR_API void pntr_draw_spline_fill(pntr_image* dst, pntr_vector* points, int numPoints, int segments, pntr_color color) {
+    if (dst == NULL || points == NULL || numPoints <= 0 || segments <= 0 || color.rgba.a == 0) {
+        return;
+    }
+
+    if (_pntr_spline_closed(points, numPoints)) {
+        numPoints--;
+    }
+
+    // Kept well inside of an int, as pntr_draw_polygon_fill() needs a few values for each.
+    if (segments > INT_MAX / 32 / numPoints) {
+        pntr_set_error(PNTR_ERROR_INVALID_ARGS);
+        return;
+    }
+
+    pntr_vector* outline = (pntr_vector*)PNTR_MALLOC(sizeof(pntr_vector) * (size_t)numPoints * (size_t)segments);
+    if (outline == NULL) {
+        pntr_set_error(PNTR_ERROR_NO_MEMORY);
+        return;
+    }
+
+    for (int i = 0; i < numPoints; i++) {
+        for (int step = 0; step < segments; step++) {
+            outline[i * segments + step] = _pntr_spline_point(points, numPoints, true, i, step, segments);
+        }
+    }
+
+    pntr_draw_polygon_fill(dst, outline, numPoints * segments, color);
+    PNTR_FREE(outline);
 }
 
 /**

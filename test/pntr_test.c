@@ -3445,6 +3445,72 @@ MODULE(pntr, {
             });
         });
 
+        IT("pntr_draw_spline() passes through its points", {
+            pntr_vector points[5] = {{10, 30}, {30, 10}, {50, 30}, {30, 50}, {10, 30}};
+            pntr_image* image = pntr_test_canvas(60, 60);
+            NEQUALS(image, NULL);
+
+            // Open, so it starts and ends at its end points.
+            pntr_draw_spline(image, points, 4, 8, PNTR_RED);
+            for (int i = 0; i < 4; i++) {
+                EQUALS(pntr_test_painted(image, points[i].x, points[i].y), true);
+            }
+            EQUALS(pntr_test_painted(image, 14, 44), false);
+
+            // It bends, rather than running straight between the points.
+            EQUALS(pntr_test_painted(image, 40, 20), false);
+            pntr_clear_background(image, PNTR_TEST_BACKGROUND);
+
+            // Closed, so it runs smoothly through every point, including the repeated one.
+            pntr_draw_spline(image, points, 5, 8, PNTR_RED);
+            for (int i = -1; i <= 1; i++) {
+                EQUALS(pntr_test_painted(image, 10, 30 + i), true);
+                EQUALS(pntr_test_painted(image, 50, 30 + i), true);
+                EQUALS(pntr_test_painted(image, 30 + i, 10), true);
+                EQUALS(pntr_test_painted(image, 30 + i, 50), true);
+            }
+
+            // The fill covers its outline, whether or not the first point is repeated.
+            pntr_image* fill = pntr_test_canvas(60, 60);
+            pntr_image* repeated = pntr_test_canvas(60, 60);
+            NEQUALS(fill, NULL);
+            NEQUALS(repeated, NULL);
+            pntr_draw_spline_fill(fill, points, 4, 8, PNTR_RED);
+            pntr_draw_spline_fill(repeated, points, 5, 8, PNTR_RED);
+            IMAGEEQUALS(fill, repeated);
+            EQUALS(pntr_test_painted(fill, 30, 30), true);
+            RECTEQUALS(pntr_test_painted_bounds(fill, PNTR_TEST_BACKGROUND), pntr_test_painted_bounds(image, PNTR_TEST_BACKGROUND));
+
+            pntr_unload_image(repeated);
+            pntr_unload_image(fill);
+            pntr_unload_image(image);
+        });
+
+        IT("pntr_draw_spline() edge cases", {
+            pntr_vector points[2] = {{5, 5}, {15, 5}};
+            pntr_image* image = pntr_test_canvas(20, 20);
+            NEQUALS(image, NULL);
+
+            pntr_draw_spline(NULL, points, 2, 8, PNTR_RED);
+            pntr_draw_spline(image, NULL, 2, 8, PNTR_RED);
+            pntr_draw_spline(image, points, 0, 8, PNTR_RED);
+            pntr_draw_spline(image, points, 2, 0, PNTR_RED);
+            pntr_draw_spline_thick(image, points, 2, 8, 0, PNTR_RED);
+            pntr_draw_spline_fill(NULL, points, 2, 8, PNTR_RED);
+            pntr_draw_spline_fill(image, NULL, 2, 8, PNTR_RED);
+            pntr_draw_spline_fill(image, points, 2, 0, PNTR_RED);
+            pntr_draw_spline_fill(image, points, 2, INT_MAX, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 0);
+
+            // One point is a pixel, and two are a line.
+            pntr_draw_spline(image, points, 1, 8, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 1);
+            pntr_draw_spline(image, points, 2, 8, PNTR_RED);
+            EQUALS(pntr_test_painted_count(image), 11);
+
+            pntr_unload_image(image);
+        });
+
         IT("pntr_draw_polygon() closes its corners", {
             pntr_image* image = pntr_test_canvas(40, 40);
             NEQUALS(image, NULL);
