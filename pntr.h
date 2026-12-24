@@ -2559,6 +2559,85 @@ static void _pntr_draw_thick_point(pntr_image* dst, int x, int y, int thickness,
 }
 
 /**
+ * Starts drawing a thick shape, which paints the same pixels many times over.
+ *
+ * @details A translucent color would come out stronger with each time, so the shape is drawn
+ * opaque onto a layer instead, which _pntr_end_layer() then blends onto the image once. The
+ * layer is the size of the image so that coordinates stay the same, but only the part around
+ * the given points is ever touched.
+ *
+ * @param dst The image that is being drawn onto.
+ * @param points Points that surround the shape, before its thickness.
+ * @param numPoints How many points there are.
+ * @param thickness How thick the lines of the shape are.
+ * @param color The color of the shape.
+ *
+ * @return The image to draw the shape onto, in white if it isn't `dst`. That is `dst` itself
+ * when there is no need for a layer, or not enough memory for one.
+ *
+ * @internal
+ */
+static pntr_image* _pntr_begin_layer(pntr_image* dst, const pntr_vector* points, int numPoints, int thickness, pntr_color color) {
+    #ifdef PNTR_NO_ALPHABLEND
+        (void)points;
+        (void)numPoints;
+        (void)thickness;
+        (void)color;
+        return dst;
+    #else
+        if (dst == NULL || thickness <= 1 || color.rgba.a == 0 || color.rgba.a == 255) {
+            return dst;
+        }
+
+        int64_t left = points[0].x, right = points[0].x, top = points[0].y, bottom = points[0].y;
+        for (int i = 1; i < numPoints; i++) {
+            left = PNTR_MIN(left, points[i].x);
+            right = PNTR_MAX(right, points[i].x);
+            top = PNTR_MIN(top, points[i].y);
+            bottom = PNTR_MAX(bottom, points[i].y);
+        }
+
+        // One more than the brush reaches, as curves round their points to whole pixels.
+        int64_t margin = (int64_t)thickness / 2 + 1;
+        left = PNTR_MAX(left - margin, dst->clip.x);
+        right = PNTR_MIN(right + margin, (int64_t)dst->clip.x + dst->clip.width - 1);
+        top = PNTR_MAX(top - margin, dst->clip.y);
+        bottom = PNTR_MIN(bottom + margin, (int64_t)dst->clip.y + dst->clip.height - 1);
+        if (left > right || top > bottom) {
+            return dst;
+        }
+
+        pntr_image* layer = pntr_new_image(dst->width, dst->height);
+        if (layer == NULL) {
+            return dst;
+        }
+
+        layer->clip = PNTR_CLITERAL(pntr_rectangle) {
+            .x = (int)left, .y = (int)top,
+            .width = (int)(right - left + 1), .height = (int)(bottom - top + 1)
+        };
+        for (int y = layer->clip.y; y < layer->clip.y + layer->clip.height; y++) {
+            for (int x = layer->clip.x; x < layer->clip.x + layer->clip.width; x++) {
+                PNTR_PIXEL(layer, x, y) = PNTR_BLANK;
+            }
+        }
+        return layer;
+    #endif
+}
+
+/**
+ * Blends a layer from _pntr_begin_layer() onto the image, and unloads it.
+ *
+ * @internal
+ */
+static void _pntr_end_layer(pntr_image* dst, pntr_image* layer, pntr_color color) {
+    if (layer != dst) {
+        pntr_draw_image_tint_rec(dst, layer, layer->clip, layer->clip.x, layer->clip.y, color);
+        pntr_unload_image(layer);
+    }
+}
+
+/**
  * Shared Bresenham line stepping used by both the thin and thick line functions.
  *
  * @internal
@@ -2882,7 +2961,14 @@ PNTR_API void pntr_draw_line_thick(pntr_image *dst, int startPosX, int startPosY
         return;
     }
 
-    _pntr_draw_line_core(dst, startPosX, startPosY, endPosX, endPosY, thickness, color);
+    pntr_vector bounds[2] = {
+        PNTR_CLITERAL(pntr_vector) { .x = startPosX, .y = startPosY },
+        PNTR_CLITERAL(pntr_vector) { .x = endPosX, .y = endPosY }
+    };
+    pntr_image* layer = _pntr_begin_layer(dst, bounds, 2, thickness, color);
+    pntr_color layerColor = (layer == dst) ? color : PNTR_WHITE;
+    _pntr_draw_line_core(layer, startPosX, startPosY, endPosX, endPosY, thickness, layerColor);
+    _pntr_end_layer(dst, layer, color);
 }
 
 /**
@@ -2928,6 +3014,11 @@ PNTR_API void pntr_draw_line_curve_thick(pntr_image* dst, pntr_vector point1, pn
         return;
     }
 
+    // The curve never leaves the box around its four points.
+    pntr_vector bounds[4] = { point1, point2, point3, point4 };
+    pntr_image* layer = _pntr_begin_layer(dst, bounds, 4, thickness, color);
+    pntr_color layerColor = (layer == dst) ? color : PNTR_WHITE;
+
     float t_step = 1.0f / (float)segments;
     pntr_vector last = point1;
     for (int i_step = 1; i_step <= segments; ++i_step) {
@@ -2939,10 +3030,11 @@ PNTR_API void pntr_draw_line_curve_thick(pntr_image* dst, pntr_vector point1, pn
         float w4 = t * t * t;
         float x = w1 * (float)point1.x + w2 * (float)point2.x + w3 * (float)point3.x + w4 * (float)point4.x;
         float y = w1 * (float)point1.y + w2 * (float)point2.y + w3 * (float)point3.y + w4 * (float)point4.y;
-        pntr_draw_line_thick(dst, last.x, last.y, _pntr_float_to_int_clamped(x), _pntr_float_to_int_clamped(y), thickness, color);
+        pntr_draw_line_thick(layer, last.x, last.y, _pntr_float_to_int_clamped(x), _pntr_float_to_int_clamped(y), thickness, layerColor);
         last.x = _pntr_float_to_int_clamped(x);
         last.y = _pntr_float_to_int_clamped(y);
     }
+    _pntr_end_layer(dst, layer, color);
 }
 
 /**
@@ -2990,9 +3082,12 @@ PNTR_API void pntr_draw_polyline_thick(pntr_image* dst, pntr_vector* points, int
         return;
     }
 
+    pntr_image* layer = _pntr_begin_layer(dst, points, numPoints, thickness, color);
+    pntr_color layerColor = (layer == dst) ? color : PNTR_WHITE;
     for (int i = 0; i < numPoints - 1; i++) {
-        pntr_draw_line_thick_vec(dst, points[i], points[i + 1], thickness, color);
+        pntr_draw_line_thick_vec(layer, points[i], points[i + 1], thickness, layerColor);
     }
+    _pntr_end_layer(dst, layer, color);
 }
 
 /**
@@ -3092,16 +3187,34 @@ PNTR_API void pntr_draw_spline_thick(pntr_image* dst, pntr_vector* points, int n
         return;
     }
 
+    // The curve can bulge past its points, by at most a sixth of the distance between them.
+    int64_t left = points[0].x, right = points[0].x, top = points[0].y, bottom = points[0].y;
+    for (int i = 1; i < numPoints; i++) {
+        left = PNTR_MIN(left, points[i].x);
+        right = PNTR_MAX(right, points[i].x);
+        top = PNTR_MIN(top, points[i].y);
+        bottom = PNTR_MAX(bottom, points[i].y);
+    }
+    int bulgeX = (int)((right - left) / 6);
+    int bulgeY = (int)((bottom - top) / 6);
+    pntr_vector bounds[2] = {
+        PNTR_CLITERAL(pntr_vector) { .x = _pntr_add_clamped((int)left, -bulgeX), .y = _pntr_add_clamped((int)top, -bulgeY) },
+        PNTR_CLITERAL(pntr_vector) { .x = _pntr_add_clamped((int)right, bulgeX), .y = _pntr_add_clamped((int)bottom, bulgeY) }
+    };
+    pntr_image* layer = _pntr_begin_layer(dst, bounds, 2, thickness, color);
+    pntr_color layerColor = (layer == dst) ? color : PNTR_WHITE;
+
     bool closed = _pntr_spline_closed(points, numPoints);
     int spans = numPoints - 1;
     pntr_vector last = points[0];
     for (int i = 0; i < spans; i++) {
         for (int step = 1; step <= segments; step++) {
             pntr_vector next = _pntr_spline_point(points, closed ? spans : numPoints, closed, i, step, segments);
-            pntr_draw_line_thick_vec(dst, last, next, thickness, color);
+            pntr_draw_line_thick_vec(layer, last, next, thickness, layerColor);
             last = next;
         }
     }
+    _pntr_end_layer(dst, layer, color);
 }
 
 /**
@@ -3223,13 +3336,21 @@ PNTR_API void pntr_draw_line_horizontal_thick(pntr_image* dst, int posX, int pos
         return;
     }
 
+    pntr_vector bounds[2] = {
+        PNTR_CLITERAL(pntr_vector) { .x = posX, .y = posY },
+        PNTR_CLITERAL(pntr_vector) { .x = _pntr_add_clamped(_pntr_add_clamped(posX, width), -1), .y = posY }
+    };
+    pntr_image* layer = _pntr_begin_layer(dst, bounds, 2, thickness, color);
+    pntr_color layerColor = (layer == dst) ? color : PNTR_WHITE;
+
     // The caps sit on the first and last pixel of the line, which is the last pixel the
     // rectangle covers rather than the one past it. They use the same brush as a line
     // that is not axis-aligned, so both run the same thickness.
     // Clamped, so a line near the end of the int range can't overflow.
-    pntr_draw_rectangle_fill(dst, posX, _pntr_add_clamped(posY, -(thickness / 2)), width, thickness, color);
-    _pntr_draw_thick_point(dst, posX, posY, thickness, color);
-    _pntr_draw_thick_point(dst, _pntr_add_clamped(_pntr_add_clamped(posX, width), -1), posY, thickness, color);
+    pntr_draw_rectangle_fill(layer, posX, _pntr_add_clamped(posY, -(thickness / 2)), width, thickness, layerColor);
+    _pntr_draw_thick_point(layer, posX, posY, thickness, layerColor);
+    _pntr_draw_thick_point(layer, _pntr_add_clamped(_pntr_add_clamped(posX, width), -1), posY, thickness, layerColor);
+    _pntr_end_layer(dst, layer, color);
 }
 
 /**
@@ -3306,13 +3427,21 @@ PNTR_API void pntr_draw_line_vertical_thick(pntr_image* dst, int posX, int posY,
         pntr_draw_line_vertical(dst, posX, posY, height, color);
         return;
     }
+    pntr_vector bounds[2] = {
+        PNTR_CLITERAL(pntr_vector) { .x = posX, .y = posY },
+        PNTR_CLITERAL(pntr_vector) { .x = posX, .y = _pntr_add_clamped(_pntr_add_clamped(posY, height), -1) }
+    };
+    pntr_image* layer = _pntr_begin_layer(dst, bounds, 2, thickness, color);
+    pntr_color layerColor = (layer == dst) ? color : PNTR_WHITE;
+
     // The caps sit on the first and last pixel of the line, which is the last pixel the
     // rectangle covers rather than the one past it. They use the same brush as a line
     // that is not axis-aligned, so both run the same thickness.
     // Clamped, so a line near the end of the int range can't overflow.
-    pntr_draw_rectangle_fill(dst, _pntr_add_clamped(posX, -(thickness / 2)), posY, thickness, height, color);
-    _pntr_draw_thick_point(dst, posX, posY, thickness, color);
-    _pntr_draw_thick_point(dst, posX, _pntr_add_clamped(_pntr_add_clamped(posY, height), -1), thickness, color);
+    pntr_draw_rectangle_fill(layer, _pntr_add_clamped(posX, -(thickness / 2)), posY, thickness, height, layerColor);
+    _pntr_draw_thick_point(layer, posX, posY, thickness, layerColor);
+    _pntr_draw_thick_point(layer, posX, _pntr_add_clamped(_pntr_add_clamped(posY, height), -1), thickness, layerColor);
+    _pntr_end_layer(dst, layer, color);
 }
 
 /**
@@ -3751,7 +3880,14 @@ PNTR_API void pntr_draw_circle_thick(pntr_image* dst, int centerX, int centerY, 
         return;
     }
 
-    _pntr_draw_circle_points(dst, centerX, centerY, radius, thickness, color);
+    pntr_vector bounds[2] = {
+        PNTR_CLITERAL(pntr_vector) { .x = _pntr_add_clamped(centerX, -radius), .y = _pntr_add_clamped(centerY, -radius) },
+        PNTR_CLITERAL(pntr_vector) { .x = _pntr_add_clamped(centerX, radius), .y = _pntr_add_clamped(centerY, radius) }
+    };
+    pntr_image* layer = _pntr_begin_layer(dst, bounds, 2, thickness, color);
+    pntr_color layerColor = (layer == dst) ? color : PNTR_WHITE;
+    _pntr_draw_circle_points(layer, centerX, centerY, radius, thickness, layerColor);
+    _pntr_end_layer(dst, layer, color);
 }
 
 /**
@@ -4021,7 +4157,14 @@ PNTR_API void pntr_draw_ellipse_thick(pntr_image* dst, int centerX, int centerY,
     if (radiusX < 0) radiusX = -radiusX;
     if (radiusY < 0) radiusY = -radiusY;
 
-    _pntr_draw_ellipse_points(dst, centerX, centerY, radiusX, radiusY, thickness, color);
+    pntr_vector bounds[2] = {
+        PNTR_CLITERAL(pntr_vector) { .x = _pntr_add_clamped(centerX, -radiusX), .y = _pntr_add_clamped(centerY, -radiusY) },
+        PNTR_CLITERAL(pntr_vector) { .x = _pntr_add_clamped(centerX, radiusX), .y = _pntr_add_clamped(centerY, radiusY) }
+    };
+    pntr_image* layer = _pntr_begin_layer(dst, bounds, 2, thickness, color);
+    pntr_color layerColor = (layer == dst) ? color : PNTR_WHITE;
+    _pntr_draw_ellipse_points(layer, centerX, centerY, radiusX, radiusY, thickness, layerColor);
+    _pntr_end_layer(dst, layer, color);
 }
 
 /**
@@ -4083,9 +4226,12 @@ PNTR_API void pntr_draw_triangle(pntr_image* dst, int x1, int y1, int x2, int y2
  * @param color The line color for the triangle.
  */
 PNTR_API void pntr_draw_triangle_thick(pntr_image* dst, int x1, int y1, int x2, int y2, int x3, int y3, int thickness, pntr_color color) {
-    pntr_draw_line_thick(dst, x1, y1, x2, y2, thickness, color);
-    pntr_draw_line_thick(dst, x2, y2, x3, y3, thickness, color);
-    pntr_draw_line_thick(dst, x3, y3, x1, y1, thickness, color);
+    pntr_vector points[3] = {
+        PNTR_CLITERAL(pntr_vector) { .x = x1, .y = y1 },
+        PNTR_CLITERAL(pntr_vector) { .x = x2, .y = y2 },
+        PNTR_CLITERAL(pntr_vector) { .x = x3, .y = y3 }
+    };
+    pntr_draw_polygon_thick(dst, points, 3, thickness, color);
 }
 
 
@@ -4191,6 +4337,8 @@ PNTR_API void pntr_draw_polygon_thick(pntr_image* dst, pntr_vector* points, int 
         return;
     }
 
+    pntr_image* layer = _pntr_begin_layer(dst, points, numPoints, thickness, color);
+    pntr_color layerColor = (layer == dst) ? color : PNTR_WHITE;
     int nextPointIndex;
     for (int i = 0; i < numPoints; i++) {
         if (i < numPoints - 1) {
@@ -4200,8 +4348,9 @@ PNTR_API void pntr_draw_polygon_thick(pntr_image* dst, pntr_vector* points, int 
             nextPointIndex = 0;
         }
 
-        pntr_draw_line_thick(dst, points[i].x, points[i].y, points[nextPointIndex].x, points[nextPointIndex].y, thickness, color);
+        pntr_draw_line_thick(layer, points[i].x, points[i].y, points[nextPointIndex].x, points[nextPointIndex].y, thickness, layerColor);
    }
+    _pntr_end_layer(dst, layer, color);
 }
 
 /**
@@ -4513,6 +4662,14 @@ PNTR_API void pntr_draw_arc_thick(pntr_image* dst, int centerX, int centerY, flo
     // Calculate how much distance between each segment
     float stepAngle = (endAngleRad - startAngleRad) / (float)(segments);
 
+    int reach = _pntr_add_clamped(_pntr_float_to_int_clamped(radius), 1);
+    pntr_vector bounds[2] = {
+        PNTR_CLITERAL(pntr_vector) { .x = _pntr_add_clamped(centerX, -reach), .y = _pntr_add_clamped(centerY, -reach) },
+        PNTR_CLITERAL(pntr_vector) { .x = _pntr_add_clamped(centerX, reach), .y = _pntr_add_clamped(centerY, reach) }
+    };
+    pntr_image* layer = _pntr_begin_layer(dst, bounds, 2, thickness, color);
+    pntr_color layerColor = (layer == dst) ? color : PNTR_WHITE;
+
     // Draw the arc with line segments
     int x1, y1;
     _pntr_arc_point(radius, startAngleRad, &x1, &y1);
@@ -4525,10 +4682,11 @@ PNTR_API void pntr_draw_arc_thick(pntr_image* dst, int centerX, int centerY, flo
         _pntr_arc_point(radius, angle, &x2, &y2);
         x2 = _pntr_add_clamped(centerX, x2);
         y2 = _pntr_add_clamped(centerY, y2);
-        pntr_draw_line_thick(dst, x1, y1, x2, y2, thickness, color);
+        pntr_draw_line_thick(layer, x1, y1, x2, y2, thickness, layerColor);
         x1 = x2;
         y1 = y2;
     }
+    _pntr_end_layer(dst, layer, color);
 }
 
 /**
