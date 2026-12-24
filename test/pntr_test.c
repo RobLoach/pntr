@@ -7090,6 +7090,45 @@ MODULE(pntr, {
         pntr_unload_image(wide);
     });
 
+    IT("PNTR_FILTER_BOX averages when scaling down a rotated image", {
+        // One pixel wide stripes, which halve into an even gray at any angle.
+        pntr_image* image = pntr_gen_image_color(200, 200, PNTR_WHITE);
+        pntr_image* canvas = pntr_test_canvas(200, 200);
+        pntr_image* solid = pntr_gen_image_color(200, 200, PNTR_RED);
+        NEQUALS(image, NULL);
+        NEQUALS(solid, NULL);
+        NEQUALS(canvas, NULL);
+        for (int x = 0; x < 200; x += 2) {
+            pntr_draw_line_vertical(image, x, 0, 200, PNTR_BLACK);
+        }
+        pntr_rectangle rect = PNTR_CLITERAL(pntr_rectangle) {0, 0, 200, 200};
+
+        for (int degrees = 0; degrees < 360; degrees += 15) {
+            pntr_clear_background(canvas, PNTR_TEST_BACKGROUND);
+            pntr_draw_image_rotozoom(canvas, image, rect, 100, 100, (float)degrees, 0.5f, 0.5f, 100.0f, 100.0f, PNTR_FILTER_BOX, PNTR_WHITE);
+            bool even = true;
+            for (int y = 70; y < 130; y++) {
+                for (int x = 70; x < 130; x++) {
+                    int red = pntr_image_get_color(canvas, x, y).rgba.r;
+                    even = even && red >= 120 && red <= 136;
+                }
+            }
+            EQUALS(even, true);
+
+            // It covers the same area as the other filters.
+            pntr_clear_background(canvas, PNTR_TEST_BACKGROUND);
+            pntr_draw_image_rotozoom(canvas, solid, rect, 100, 100, (float)degrees, 0.5f, 0.5f, 100.0f, 100.0f, PNTR_FILTER_BOX, PNTR_WHITE);
+            int count = pntr_test_painted_count(canvas);
+            pntr_clear_background(canvas, PNTR_TEST_BACKGROUND);
+            pntr_draw_image_rotozoom(canvas, solid, rect, 100, 100, (float)degrees, 0.5f, 0.5f, 100.0f, 100.0f, PNTR_FILTER_BILINEAR, PNTR_WHITE);
+            EQUALS(count, pntr_test_painted_count(canvas));
+        }
+
+        pntr_unload_image(canvas);
+        pntr_unload_image(solid);
+        pntr_unload_image(image);
+    });
+
     IT("PNTR_FILTER_BOX keeps transparent pixels from bleeding", {
         pntr_image* image = pntr_new_image(2, 1);
         NEQUALS(image, NULL);

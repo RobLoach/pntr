@@ -501,7 +501,7 @@ typedef enum pntr_pixelformat {
 typedef enum pntr_filter {
     PNTR_FILTER_NEARESTNEIGHBOR = 0, /**< Nearest-neighbor interpolation for fast processing. Good for a pixel art look. */
     PNTR_FILTER_BILINEAR, /**< Bilinear interpolation will combine multiple pixels together when processing for smoother scaling. */
-    PNTR_FILTER_BOX, /**< Averages every source pixel that each new pixel covers. Best for scaling down, where the other filters skip pixels. Rotated drawing uses PNTR_FILTER_BILINEAR in its place. */
+    PNTR_FILTER_BOX, /**< Averages every source pixel that each new pixel covers. Best for scaling down, where the other filters skip pixels. A rotated image is scaled down with it first, and then rotated with PNTR_FILTER_BILINEAR. */
     PNTR_FILTER_LAST /**< One past the last filter, for looping over them or checking that one is valid. Not a filter itself. */
 } pntr_filter;
 
@@ -5667,6 +5667,19 @@ static pntr_color _pntr_box_sample(pntr_image* image, pntr_rectangle srcRect, in
 }
 
 /**
+ * Fills an image with a portion of another, scaled to fit with PNTR_FILTER_BOX.
+ *
+ * @internal
+ */
+static void _pntr_box_resize(pntr_image* output, pntr_image* image, pntr_rectangle srcRect) {
+    for (int y = 0; y < output->height; y++) {
+        for (int x = 0; x < output->width; x++) {
+            PNTR_PIXEL(output, x, y) = _pntr_box_sample(image, srcRect, output->width, output->height, x, y);
+        }
+    }
+}
+
+/**
  * Scales an image either up or down.
  *
  * @param image The image to scale up or down.
@@ -5726,12 +5739,7 @@ PNTR_API pntr_image* pntr_image_resize(pntr_image* image, int newWidth, int newH
         }
         break;
         case PNTR_FILTER_BOX: {
-            pntr_rectangle srcRect = PNTR_CLITERAL(pntr_rectangle) { 0, 0, image->width, image->height };
-            for (int y = 0; y < newHeight; y++) {
-                for (int x = 0; x < newWidth; x++) {
-                    PNTR_PIXEL(output, x, y) = _pntr_box_sample(image, srcRect, newWidth, newHeight, x, y);
-                }
-            }
+            _pntr_box_resize(output, image, PNTR_CLITERAL(pntr_rectangle) { 0, 0, image->width, image->height });
         }
         break;
         case PNTR_FILTER_NEARESTNEIGHBOR:
@@ -8710,6 +8718,25 @@ PNTR_API void pntr_draw_image_rotozoom(pntr_image* dst, pntr_image* src, pntr_re
         return;
     }
 
+    // The rotation reads at most four source pixels for each one it draws, so to average all
+    // of them, scale the image down on its own first. Without enough memory for that, it is
+    // drawn like PNTR_FILTER_BILINEAR.
+    pntr_image* small = NULL;
+    if (filter == PNTR_FILTER_BOX) {
+        int smallWidth = (int)PNTR_CEILF(PNTR_MIN(PNTR_FABSF(scaledWidth), (float)srcRect.width));
+        int smallHeight = (int)PNTR_CEILF(PNTR_MIN(PNTR_FABSF(scaledHeight), (float)srcRect.height));
+        if (smallWidth < srcRect.width || smallHeight < srcRect.height) {
+            small = pntr_new_image(smallWidth, smallHeight);
+        }
+        if (small != NULL) {
+            _pntr_box_resize(small, src, srcRect);
+            src = small;
+            srcRect = PNTR_CLITERAL(pntr_rectangle) { 0, 0, smallWidth, smallHeight };
+            scaleX = scaledWidth / (float)smallWidth;
+            scaleY = scaledHeight / (float)smallHeight;
+        }
+    }
+
     float centerX = scaledWidth / 2.0f;
     float centerY = scaledHeight / 2.0f;
     float srcX, srcY;
@@ -8758,6 +8785,8 @@ PNTR_API void pntr_draw_image_rotozoom(pntr_image* dst, pntr_image* src, pntr_re
             }
         }
     }
+
+    pntr_unload_image(small);
 }
 
 /**
@@ -8935,10 +8964,9 @@ PNTR_API void pntr_draw_image_rotated_rec(pntr_image* dst, pntr_image* src, pntr
         return;
     }
 
-    int offsetXRatio, offsetYRatio;
-
     // Draw the image normally if not rotated.
     if (degrees == 0.0f) {
+        int offsetXRatio, offsetYRatio;
         _pntr_rotation_pivot_offset(srcRect.width, srcRect.height, srcRect.width, srcRect.height,
             1.0f, 0.0f, 1.0f, 1.0f, offsetX, offsetY,
             &offsetXRatio, &offsetYRatio);
@@ -8947,75 +8975,7 @@ PNTR_API void pntr_draw_image_rotated_rec(pntr_image* dst, pntr_image* src, pntr
         return;
     }
 
-    // Simple rotation by 90 degrees can be fast.
-    if (degrees == 90.0f || degrees == 180.0f || degrees == 270.0f) {
-        _pntr_draw_image_quarter_turn(dst, src, srcRect, posX, posY, degrees, offsetX, offsetY, PNTR_WHITE);
-        return;
-    }
-
-    float radians = degrees * PNTR_DEG2RAD;
-    float cosTheta = PNTR_COSF(radians);
-    float sinTheta = PNTR_SINF(radians);
-
-    int newWidth = (int)PNTR_CEILF(PNTR_FABSF((float)srcRect.width * cosTheta) + PNTR_FABSF((float)srcRect.height * sinTheta));
-    int newHeight = (int)PNTR_CEILF(PNTR_FABSF((float)srcRect.width * sinTheta) + PNTR_FABSF((float)srcRect.height * cosTheta));
-
-    _pntr_rotation_pivot_offset(srcRect.width, srcRect.height, newWidth, newHeight,
-        cosTheta, sinTheta, 1.0f, 1.0f, offsetX, offsetY,
-        &offsetXRatio, &offsetYRatio);
-
-    // Make sure we're actually drawing on the screen.
-    if (posX - offsetXRatio + newWidth < dst->clip.x || posX - offsetXRatio >= dst->clip.x + dst->clip.width || posY - offsetYRatio + newHeight < dst->clip.y || posY - offsetYRatio >= dst->clip.y + dst->clip.height) {
-        return;
-    }
-
-    float centerX = (float)srcRect.width / 2.0f;
-    float centerY = (float)srcRect.height / 2.0f;
-    int srcXint, srcYint;
-    float srcX, srcY;
-
-    for (int y = 0; y < newHeight; y++) {
-        // Only draw onto the screen.
-        int destY = posY + y - offsetYRatio;
-        if (destY < dst->clip.y || destY >= dst->clip.y + dst->clip.height) {
-            continue;
-        }
-
-        for (int x = 0; x < newWidth; x++) {
-            // Make sure we're actually drawing onto the screen.
-            int destX = posX + x - offsetXRatio;
-            if (destX < dst->clip.x || destX >= dst->clip.x + dst->clip.width ) {
-                continue;
-            }
-
-            // Back onto the source through the inverse of the clockwise rotation.
-            srcX = (float)(x - newWidth / 2) * cosTheta + (float)(y - newHeight / 2) * sinTheta + centerX;
-            srcY = -(float)(x - newWidth / 2) * sinTheta + (float)(y - newHeight / 2) * cosTheta + centerY;
-
-            // Only draw from the source rectangle.
-            if (srcX < 0 || srcX >= (float)srcRect.width || srcY < 0 || srcY >= (float)srcRect.height) {
-                continue;
-            }
-
-            srcXint = (int)srcX + srcRect.x;
-            srcYint = (int)srcY + srcRect.y;
-
-            if (filter == PNTR_FILTER_NEARESTNEIGHBOR) {
-                pntr_draw_point_unsafe(dst,
-                    destX,
-                    destY,
-                    PNTR_PIXEL(src, srcXint, srcYint)
-                );
-            }
-            else {
-                pntr_draw_point_unsafe(dst,
-                    destX,
-                    destY,
-                    _pntr_image_get_color_bilinear_rec(src, srcRect, srcX, srcY)
-                );
-            }
-        }
-    }
+    pntr_draw_image_rotozoom(dst, src, srcRect, posX, posY, degrees, 1.0f, 1.0f, offsetX, offsetY, filter, PNTR_WHITE);
 }
 
 /**
