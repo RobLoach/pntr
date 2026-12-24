@@ -42,6 +42,15 @@ void pntr_examples_thick() {
     // Line Curve
     pntr_draw_line_curve_thick(canvas, points[0], points[1], points[2], points[3], 40, 5, PNTR_DARKBLUE);
 
+    // Spline, through each of the points
+    points[0] = PNTR_CLITERAL(pntr_vector) {100, 200};
+    points[1] = PNTR_CLITERAL(pntr_vector) {130, 140};
+    points[2] = PNTR_CLITERAL(pntr_vector) {160, 200};
+    points[3] = PNTR_CLITERAL(pntr_vector) {190, 170};
+    points[4] = PNTR_CLITERAL(pntr_vector) {230, 200};
+    points[5] = PNTR_CLITERAL(pntr_vector) {260, 175};
+    pntr_draw_spline_thick(canvas, points, 6, 16, 6, PNTR_MAGENTA);
+
     // Vertical line
     pntr_draw_line_vertical_thick(canvas, 20, 20, 80, 12, PNTR_ORANGE);
 

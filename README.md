@@ -197,6 +197,9 @@ void pntr_draw_polygon_fill(pntr_image* dst, pntr_vector* points, int numPoints,
 void pntr_draw_polygon_thick(pntr_image* dst, pntr_vector* points, int numPoints, int thickness, pntr_color color);
 void pntr_draw_polyline(pntr_image* dst, pntr_vector* points, int numPoints, pntr_color color);
 void pntr_draw_polyline_thick(pntr_image* dst, pntr_vector* points, int numPoints, int thickness, pntr_color color);
+void pntr_draw_spline(pntr_image* dst, pntr_vector* points, int numPoints, int segments, pntr_color color);
+void pntr_draw_spline_fill(pntr_image* dst, pntr_vector* points, int numPoints, int segments, pntr_color color);
+void pntr_draw_spline_thick(pntr_image* dst, pntr_vector* points, int numPoints, int segments, int thickness, pntr_color color);
 void pntr_draw_image(pntr_image* dst, pntr_image* src, int posX, int posY);
 void pntr_draw_image_rec(pntr_image* dst, pntr_image* src, pntr_rectangle srcRect, int posX, int posY);
 void pntr_draw_image_tint(pntr_image* dst, pntr_image* src, int posX, int posY, pntr_color tint);

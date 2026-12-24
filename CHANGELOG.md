@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `pntr_font_line_height()`, how far a newline moves down with the given font, which is the spacing `pntr_draw_text()` uses.
 - `pntr_draw_image_flipped_tint()` and `pntr_draw_image_flipped_tint_rec()`, which draw an image flipped or transposed and tinted in one pass.
 - `PNTR_PIXELFORMAT_RGB565`, a 16-bit pixel format with one `uint16_t` per pixel, for `pntr_image_to_pixelformat()` and `pntr_image_from_pixelformat()` ([#167]).
+- `pntr_draw_spline()`, `pntr_draw_spline_thick()` and `pntr_draw_spline_fill()`, which draw a smooth curve through a list of points. Repeating the first point at the end closes the curve.
 - `PNTR_MAX_ARC_SEGMENTS`, the most segments an arc picks for itself. Defaults to `64`.
 - `pntr_image_get_width()`, `pntr_image_get_height()`, `pntr_image_get_pitch()` and `pntr_image_get_data()`, so bindings like JavaScript can read an image without knowing the layout of `pntr_image`. Each returns `0` or `NULL` for a `NULL` image.
 - `examples/web`, which draws with pntr in WebAssembly and shows it on a canvas. CI builds it with Emscripten. It defines `PNTR_API` as `EMSCRIPTEN_KEEPALIVE` to call pntr from JavaScript; functions that take or return a struct, like a `pntr_color`, do so through a pointer into the wasm heap.
