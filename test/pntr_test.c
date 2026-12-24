@@ -6984,6 +6984,126 @@ MODULE(pntr, {
         pntr_unload_image(image);
     });
 
+    IT("PNTR_FILTER_BOX averages the pixels it covers", {
+        // One pixel wide stripes, which halving with PNTR_FILTER_BILINEAR leaves solid.
+        pntr_image* image = pntr_gen_image_color(6, 6, PNTR_WHITE);
+        NEQUALS(image, NULL);
+        for (int x = 0; x < 6; x += 2) {
+            pntr_draw_line_vertical(image, x, 0, 6, PNTR_BLACK);
+        }
+        pntr_color gray = pntr_new_color(128, 128, 128, 255);
+        pntr_image* small = pntr_image_resize(image, 3, 3, PNTR_FILTER_BOX);
+        pntr_image* expected = pntr_gen_image_color(3, 3, gray);
+        NEQUALS(small, NULL);
+        NEQUALS(expected, NULL);
+        IMAGEEQUALS(small, expected);
+        pntr_unload_image(small);
+
+        // Each new pixel covers a black column and half of the white one beside it.
+        small = pntr_image_resize(image, 4, 1, PNTR_FILTER_BOX);
+        NEQUALS(small, NULL);
+        pntr_color dark = pntr_new_color(85, 85, 85, 255);
+        COLOREQUALS(pntr_image_get_color(small, 0, 0), dark);
+        COLOREQUALS(pntr_image_get_color(small, 1, 0), dark);
+        pntr_unload_image(small);
+
+        // The same size changes nothing.
+        pntr_image* same = pntr_image_resize(image, 6, 6, PNTR_FILTER_BOX);
+        NEQUALS(same, NULL);
+        IMAGEEQUALS(same, image);
+        pntr_unload_image(same);
+
+        // Drawing it scaled matches resizing it, and stays inside the clip.
+        pntr_image* canvas = pntr_gen_image_color(3, 3, PNTR_RED);
+        NEQUALS(canvas, NULL);
+        pntr_draw_image_scaled(canvas, image, 0, 0, 0.5f, 0.5f, 0.0f, 0.0f, PNTR_FILTER_BOX, PNTR_WHITE);
+        IMAGEEQUALS(canvas, expected);
+        pntr_clear_background(canvas, PNTR_RED);
+        pntr_image_set_clip(canvas, 1, 1, 1, 1);
+        pntr_draw_image_scaled(canvas, image, 0, 0, 0.5f, 0.5f, 0.0f, 0.0f, PNTR_FILTER_BOX, PNTR_WHITE);
+        COLOREQUALS(pntr_image_get_color(canvas, 1, 1), gray);
+        COLOREQUALS(pntr_image_get_color(canvas, 0, 1), PNTR_RED);
+        COLOREQUALS(pntr_image_get_color(canvas, 2, 2), PNTR_RED);
+        pntr_unload_image(canvas);
+
+        // Rotating uses PNTR_FILTER_BILINEAR in its place.
+        pntr_image* box = pntr_image_rotate(image, 30.0f, PNTR_FILTER_BOX);
+        pntr_image* bilinear = pntr_image_rotate(image, 30.0f, PNTR_FILTER_BILINEAR);
+        NEQUALS(box, NULL);
+        NEQUALS(bilinear, NULL);
+        IMAGEEQUALS(box, bilinear);
+        pntr_clear_background(box, PNTR_BLANK);
+        pntr_clear_background(bilinear, PNTR_BLANK);
+        pntr_rectangle rect = PNTR_CLITERAL(pntr_rectangle) {0, 0, 6, 6};
+        pntr_draw_image_rotozoom(box, image, rect, 4, 4, 30.0f, 1.5f, 1.5f, 3.0f, 3.0f, PNTR_FILTER_BOX, PNTR_WHITE);
+        pntr_draw_image_rotozoom(bilinear, image, rect, 4, 4, 30.0f, 1.5f, 1.5f, 3.0f, 3.0f, PNTR_FILTER_BILINEAR, PNTR_WHITE);
+        IMAGEEQUALS(box, bilinear);
+        pntr_unload_image(box);
+        pntr_unload_image(bilinear);
+        pntr_unload_image(expected);
+        pntr_unload_image(image);
+    });
+
+    IT("Unknown filters are refused", {
+        pntr_filter unknown = PNTR_FILTER_LAST;
+        pntr_rectangle rect = PNTR_CLITERAL(pntr_rectangle) {0, 0, 8, 8};
+        pntr_image* image = pntr_gen_image_color(8, 8, PNTR_RED);
+        pntr_image* canvas = pntr_test_canvas(40, 40);
+        NEQUALS(image, NULL);
+        NEQUALS(canvas, NULL);
+
+        EQUALS(pntr_image_resize(image, 4, 4, unknown), NULL);
+        EQUALS(pntr_get_error_code(), PNTR_ERROR_INVALID_ARGS);
+        EQUALS(pntr_image_scale(image, 0.5f, 0.5f, unknown), NULL);
+        EQUALS(pntr_image_rotate(image, 30.0f, unknown), NULL);
+        pntr_font* font = pntr_load_font_default();
+        NEQUALS(font, NULL);
+        EQUALS(pntr_font_scale(font, 2.0f, 2.0f, unknown), NULL);
+        pntr_unload_font(font);
+        pntr_draw_image_scaled(canvas, image, 9, 9, 1.5f, 1.5f, 0.0f, 0.0f, unknown, PNTR_WHITE);
+        pntr_draw_image_rotated(canvas, image, 20, 20, 30.0f, 4.0f, 4.0f, unknown);
+        pntr_draw_image_rotozoom(canvas, image, rect, 20, 20, 30.0f, 1.5f, 1.5f, 4.0f, 4.0f, unknown, PNTR_WHITE);
+        EQUALS(pntr_test_painted_count(canvas), 0);
+
+        // Every filter before it draws.
+        for (int filter = 0; filter < PNTR_FILTER_LAST; filter++) {
+            pntr_clear_background(canvas, PNTR_TEST_BACKGROUND);
+            pntr_draw_image_scaled(canvas, image, 9, 9, 1.5f, 1.5f, 0.0f, 0.0f, (pntr_filter)filter, PNTR_WHITE);
+            EQUALS(pntr_test_painted_count(canvas), 144);
+        }
+
+        pntr_unload_image(canvas);
+        pntr_unload_image(image);
+    });
+
+    IT("pntr_draw_image_scaled(PNTR_FILTER_NEARESTNEIGHBOR) of a wide image", {
+        pntr_image* wide = pntr_gen_image_color(40000, 1, PNTR_RED);
+        pntr_image* canvas = pntr_test_canvas(100, 1);
+        NEQUALS(wide, NULL);
+        NEQUALS(canvas, NULL);
+        pntr_draw_image_scaled(canvas, wide, 0, 0, 0.0025f, 1.0f, 0.0f, 0.0f, PNTR_FILTER_NEARESTNEIGHBOR, PNTR_WHITE);
+        pntr_image* expected = pntr_gen_image_color(100, 1, PNTR_RED);
+        NEQUALS(expected, NULL);
+        IMAGEEQUALS(canvas, expected);
+        pntr_unload_image(expected);
+        pntr_unload_image(canvas);
+        pntr_unload_image(wide);
+    });
+
+    IT("PNTR_FILTER_BOX keeps transparent pixels from bleeding", {
+        pntr_image* image = pntr_new_image(2, 1);
+        NEQUALS(image, NULL);
+        PNTR_PIXEL(image, 0, 0) = PNTR_RED;
+        PNTR_PIXEL(image, 1, 0) = pntr_new_color(0, 255, 0, 0);
+        pntr_image* small = pntr_image_resize(image, 1, 1, PNTR_FILTER_BOX);
+        NEQUALS(small, NULL);
+        pntr_color expected = PNTR_RED;
+        expected.rgba.a = 128;
+        COLOREQUALS(pntr_image_get_color(small, 0, 0), expected);
+        pntr_unload_image(small);
+        pntr_unload_image(image);
+    });
+
     IT("pntr_image_scale()", {
         pntr_image* image = pntr_new_image(100, 200);
         NEQUALS(image, NULL);
