@@ -3511,6 +3511,65 @@ MODULE(pntr, {
             pntr_unload_image(image);
         });
 
+        IT("translucent thick shapes blend every pixel once", {
+            // Without blending, a translucent color isn't drawn, so opaque stands in for it.
+            pntr_color color = pntr_alphablend() ? pntr_new_color(255, 0, 0, 100) : PNTR_RED;
+            pntr_image* once = pntr_test_canvas(1, 1);
+            NEQUALS(once, NULL);
+            pntr_draw_point(once, 0, 0, color);
+            pntr_color single = pntr_image_get_color(once, 0, 0);
+            pntr_unload_image(once);
+
+            // Some of it is outside of the clip, and the spline bulges past its points.
+            pntr_vector points[5] = {{-10, 20}, {70, 10}, {60, 75}, {15, 50}, {-10, 20}};
+
+            for (int shape = 0; shape < 15; shape++) {
+                for (int thickness = 2; thickness <= 9; thickness++) {
+                    pntr_image* image = pntr_test_canvas(80, 80);
+                    pntr_image* opaque = pntr_test_canvas(80, 80);
+                    NEQUALS(image, NULL);
+                    NEQUALS(opaque, NULL);
+                    pntr_image_set_clip(image, 3, 4, 70, 71);
+                    pntr_image_set_clip(opaque, 3, 4, 70, 71);
+
+                    for (int pass = 0; pass < 2; pass++) {
+                        pntr_image* dst = (pass == 0) ? image : opaque;
+                        pntr_color c = (pass == 0) ? color : PNTR_RED;
+                        switch (shape) {
+                            case 0: pntr_draw_line_thick(dst, 5, 10, 90, 60, thickness, c); break;
+                            case 1: pntr_draw_line_horizontal_thick(dst, 10, 20, 50, thickness, c); break;
+                            case 2: pntr_draw_line_vertical_thick(dst, 20, 10, 50, thickness, c); break;
+                            case 3: pntr_draw_polyline_thick(dst, points, 4, thickness, c); break;
+                            case 4: pntr_draw_polygon_thick(dst, points, 4, thickness, c); break;
+                            case 5: pntr_draw_triangle_thick(dst, 10, 10, 60, 20, 30, 90, thickness, c); break;
+                            case 6: pntr_draw_line_curve_thick(dst, points[0], points[1], points[2], points[3], 16, thickness, c); break;
+                            case 7: pntr_draw_spline_thick(dst, points, 4, 12, thickness, c); break;
+                            case 8: pntr_draw_spline_thick(dst, points, 5, 12, thickness, c); break;
+                            case 9: pntr_draw_arc_thick(dst, 40, 40, 30.5f, 0.0f, 270.0f, 0, thickness, c); break;
+                            case 10: pntr_draw_circle_thick(dst, 40, 40, 30, thickness, c); break;
+                            case 11: pntr_draw_ellipse_thick(dst, 40, 40, 50, 20, thickness, c); break;
+                            case 12: pntr_draw_line_thick(dst, 40, 40, 40, 40, thickness, c); break;
+                            case 13: pntr_draw_line_horizontal_thick(dst, 60, 20, -30, thickness, c); break;
+                            case 14: pntr_draw_line_vertical_thick(dst, 20, 60, -30, thickness, c); break;
+                        }
+                    }
+
+                    bool same = true;
+                    for (int y = 0; y < 80; y++) {
+                        for (int x = 0; x < 80; x++) {
+                            pntr_color expected = pntr_test_painted(opaque, x, y) ? single : PNTR_TEST_BACKGROUND;
+                            same = same && pntr_image_get_color(image, x, y).value == expected.value;
+                        }
+                    }
+                    EQUALS(same, true);
+                    GREATER(pntr_test_painted_count(opaque), 0);
+
+                    pntr_unload_image(image);
+                    pntr_unload_image(opaque);
+                }
+            }
+        });
+
         IT("pntr_draw_polygon() closes its corners", {
             pntr_image* image = pntr_test_canvas(40, 40);
             NEQUALS(image, NULL);
