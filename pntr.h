@@ -500,7 +500,8 @@ typedef enum pntr_pixelformat {
  */
 typedef enum pntr_filter {
     PNTR_FILTER_NEARESTNEIGHBOR = 0, /**< Nearest-neighbor interpolation for fast processing. Good for a pixel art look. */
-    PNTR_FILTER_BILINEAR /**< Bilinear interpolation will combine multiple pixels together when processing for smoother scaling. */
+    PNTR_FILTER_BILINEAR, /**< Bilinear interpolation will combine multiple pixels together when processing for smoother scaling. */
+    PNTR_FILTER_BOX /**< Averages every source pixel that each new pixel covers. Best for scaling down, where the other filters skip pixels. Rotated drawing uses PNTR_FILTER_BILINEAR in its place. */
 } pntr_filter;
 
 /**
@@ -5458,12 +5459,62 @@ PNTR_API pntr_image* pntr_image_from_pixelformat(const void* imageData, int widt
 }
 
 /**
+ * Averages the source pixels that one pixel of a scaled image covers.
+ *
+ * @details Measured in units of `1 / newWidth` by `1 / newHeight` of a source pixel, every
+ * edge is a whole number, so partly covered pixels are weighted exactly. Colors are also
+ * weighted by their alpha, so transparent pixels don't bleed into the edges of opaque ones.
+ *
+ * @param image The image to read from.
+ * @param srcRect The portion of the image that is scaled, which must be inside of it.
+ * @param newWidth The width that the portion is scaled to.
+ * @param newHeight The height that the portion is scaled to.
+ * @param x The X coordinate in the scaled image, from 0 to newWidth - 1.
+ * @param y The Y coordinate in the scaled image, from 0 to newHeight - 1.
+ *
+ * @return The average color.
+ *
+ * @internal
+ */
+static pntr_color _pntr_box_sample(pntr_image* image, pntr_rectangle srcRect, int newWidth, int newHeight, int x, int y) {
+    int64_t left = (int64_t)x * srcRect.width;
+    int64_t right = left + srcRect.width;
+    int64_t top = (int64_t)y * srcRect.height;
+    int64_t bottom = top + srcRect.height;
+
+    uint64_t r = 0, g = 0, b = 0, a = 0;
+    for (int64_t srcY = top / newHeight; srcY * newHeight < bottom; srcY++) {
+        int64_t rowWeight = PNTR_MIN(bottom, (srcY + 1) * newHeight) - PNTR_MAX(top, srcY * newHeight);
+        pntr_color* row = &PNTR_PIXEL(image, srcRect.x, srcRect.y + (int)srcY);
+        for (int64_t srcX = left / newWidth; srcX * newWidth < right; srcX++) {
+            int64_t weight = rowWeight * (PNTR_MIN(right, (srcX + 1) * newWidth) - PNTR_MAX(left, srcX * newWidth));
+            uint64_t alpha = (uint64_t)weight * row[srcX].rgba.a;
+            r += alpha * row[srcX].rgba.r;
+            g += alpha * row[srcX].rgba.g;
+            b += alpha * row[srcX].rgba.b;
+            a += alpha;
+        }
+    }
+
+    if (a == 0) {
+        return PNTR_BLANK;
+    }
+
+    uint64_t area = (uint64_t)srcRect.width * (uint64_t)srcRect.height;
+    return pntr_new_color(
+        (unsigned char)((r + a / 2) / a),
+        (unsigned char)((g + a / 2) / a),
+        (unsigned char)((b + a / 2) / a),
+        (unsigned char)((a + area / 2) / area));
+}
+
+/**
  * Scales an image either up or down.
  *
  * @param image The image to scale up or down.
  * @param scaleX The scale of which to apply to the width of the image.
  * @param scaleY The scale of which to apply to the height of the image.
- * @param filter The filter to apply when resizing.
+ * @param filter The filter to apply when resizing. PNTR_FILTER_BOX is best for scaling down.
  *
  * @return The newly scaled image.
  *
@@ -5483,7 +5534,7 @@ PNTR_API pntr_image* pntr_image_scale(pntr_image* image, float scaleX, float sca
  * @param image The image to resize.
  * @param newWidth The desired width of the new image.
  * @param newHeight THe desired height of the new image.
- * @param filter Which filter to apply when resizing.
+ * @param filter Which filter to apply when resizing. PNTR_FILTER_BOX is best for scaling down.
  *
  * @return The newly resized image.
  *
@@ -5512,6 +5563,15 @@ PNTR_API pntr_image* pntr_image_resize(pntr_image* image, int newWidth, int newH
                 pntr_color* row = _pntr_bilinear_rows(image, srcRect, (uint64_t)y * yStep, &nextRow, &yFraction);
                 for (int x = 0; x < newWidth; x++) {
                     PNTR_PIXEL(output, x, y) = _pntr_bilinear_sample(row, nextRow, image->width, (uint64_t)x * xStep, yFraction);
+                }
+            }
+        }
+        break;
+        case PNTR_FILTER_BOX: {
+            pntr_rectangle srcRect = PNTR_CLITERAL(pntr_rectangle) { 0, 0, image->width, image->height };
+            for (int y = 0; y < newHeight; y++) {
+                for (int x = 0; x < newWidth; x++) {
+                    PNTR_PIXEL(output, x, y) = _pntr_box_sample(image, srcRect, newWidth, newHeight, x, y);
                 }
             }
         }
@@ -8059,7 +8119,7 @@ PNTR_API void pntr_draw_image_flipped_tint_rec(pntr_image* dst, pntr_image* src,
  * @param scaleY The scale of which to apply to the height of the image.
  * @param offsetX How much to offset the X drawing of the image, in unscaled source pixels. The left edge of the source pixel there lands on posX.
  * @param offsetY How much to offset the Y drawing of the image, in unscaled source pixels. The top edge of the source pixel there lands on posY.
- * @param filter Filter to be applied while scaling. PNTR_FILTER_BILINEAR and PNTR_FILTER_NEARESTNEIGHBOR are supported.
+ * @param filter Filter to be applied while scaling. PNTR_FILTER_BOX is best for scaling down.
  * @param tint The color to tint the image by. Use PNTR_WHITE to not change the source color.
  *
  * @see pntr_draw_image_scaled_rec()
@@ -8103,7 +8163,7 @@ PNTR_API void pntr_draw_image_scaled(pntr_image* dst, pntr_image* src, int posX,
  * @param scaleY The scale of which to apply to the height of the image.
  * @param offsetX How much to offset the X drawing of the image, in unscaled source pixels, relative from the source rectangle.
  * @param offsetY How much to offset the Y drawing of the image, in unscaled source pixels, relative from the source rectangle.
- * @param filter Filter to be applied while scaling. PNTR_FILTER_BILINEAR and PNTR_FILTER_NEARESTNEIGHBOR are supported.
+ * @param filter Filter to be applied while scaling. PNTR_FILTER_BOX is best for scaling down.
  * @param tint The color to tint the image by. Use PNTR_WHITE to not change the source color.
  *
  * @see pntr_draw_image_scaled()
@@ -8163,6 +8223,26 @@ PNTR_API void pntr_draw_image_scaled_rec(pntr_image* dst, pntr_image* src, pntr_
             }
         }
         break;
+        case PNTR_FILTER_BOX: {
+            for (int y = 0; y < newHeight; y++) {
+                int yPosition = posY + y - offsetYRatio;
+                if (yPosition < dst->clip.y || yPosition >= dst->clip.y + dst->clip.height) {
+                    continue;
+                }
+                for (int x = 0; x < newWidth; x++) {
+                    int xPosition = posX + x - offsetXRatio;
+                    if (xPosition < dst->clip.x || xPosition >= dst->clip.x + dst->clip.width) {
+                        continue;
+                    }
+                    pntr_color pixel = _pntr_box_sample(src, srcRect, newWidth, newHeight, x, y);
+                    if (tint.value != PNTR_WHITE_VALUE) {
+                        pixel = pntr_color_tint(pixel, tint);
+                    }
+                    pntr_draw_point_unsafe(dst, xPosition, yPosition, pixel);
+                }
+            }
+        }
+        break;
         case PNTR_FILTER_NEARESTNEIGHBOR:
         default: {
             int xRatio = (srcRect.width << 16) / newWidth + 1;
@@ -8209,7 +8289,7 @@ PNTR_API void pntr_draw_image_scaled_rec(pntr_image* dst, pntr_image* src, pntr_
  * @param src Pointer to the source image that will be drawn onto the destination image.
  * @param srcRect The portion of the source image to draw. When the width or height are less than or equal to 0, nothing is drawn.
  * @param dstRect Where to draw the source rectangle on the destination image, and the size to stretch it to. When the width or height are less than or equal to 0, nothing is drawn.
- * @param filter Filter to be applied while scaling. PNTR_FILTER_BILINEAR and PNTR_FILTER_NEARESTNEIGHBOR are supported.
+ * @param filter Filter to be applied while scaling. PNTR_FILTER_BOX is best for scaling down.
  * @param tint The color to tint the image by. Use PNTR_WHITE to not change the source color.
  *
  * @see pntr_draw_image_scaled_rec()
@@ -8500,7 +8580,7 @@ PNTR_API void pntr_draw_image_rotozoom(pntr_image* dst, pntr_image* src, pntr_re
 
             if (filter == PNTR_FILTER_NEARESTNEIGHBOR) {
                 srcColor = PNTR_PIXEL(src, srcXint, srcYint);
-            } else if (filter == PNTR_FILTER_BILINEAR) {
+            } else if (filter == PNTR_FILTER_BILINEAR || filter == PNTR_FILTER_BOX) {
                 srcColor = _pntr_image_get_color_bilinear_rec(src, srcRect, srcX, srcY);
             }
             else {
